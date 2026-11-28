@@ -5,6 +5,7 @@ const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const WebSocket = require('ws');
 const { registerMonoAi } = require('./mono-ai.cjs');
+const { createFileCache } = require('./file-cache.cjs');
 
 const isDev = process.argv.includes('--dev');
 const PRESENCE_INTERVAL_MS = 5 * 60 * 1000; // запрос «я онлайн» раз в 5 минут
@@ -42,11 +43,12 @@ function saveAuth() {
 }
 
 // ---------------------------------------------------------------- HTTP к серверу
-async function rawRequest(method, p, { body, headers = {}, timeout = 30_000 } = {}) {
+async function rawRequest(method, p, { body, headers = {}, timeout = 30_000, signal } = {}) {
   if (!auth.serverUrl) throw new Error('Адрес сервера не задан');
   const h = { ...headers };
   if (auth.token) h.Authorization = `Bearer ${auth.token}`;
-  const init = { method, headers: h, signal: AbortSignal.timeout(timeout) };
+  const limit = AbortSignal.timeout(timeout);
+  const init = { method, headers: h, signal: signal ? AbortSignal.any([limit, signal]) : limit };
   if (body !== undefined) {
     init.body = body;
     if (body instanceof ReadableStream) init.duplex = 'half';
@@ -103,6 +105,7 @@ const networkError = (err) =>
     : `Нет связи с сервером ${auth.serverUrl} (${err?.cause?.code || err?.message || 'ошибка'})`;
 
 const send = (channel, payload) => win && !win.isDestroyed() && win.webContents.send(channel, payload);
+const fileCache = createFileCache({ app, rawRequest, readResult, networkError: (e) => networkError(e), send });
 
 // ---------------------------------------------------------------- присутствие
 let presenceTimer = null;
@@ -189,9 +192,13 @@ async function handleMessage(msg) {
     if (lastSeq && msg.lastSeq > lastSeq) await catchUp();
     if (!lastSeq) lastSeq = msg.lastSeq;
     setConnection('online');
+    // Каждое (пере)подключение: Vercel рвёт сокет раз в ~5 минут, и правки онлайн-документа
+    // за эти доли секунды не доходят — открытый документ перечитает своё состояние.
+    send('holo:wsHello');
     return;
   }
   if (msg.type === 'ephemeral') return send('holo:event', msg.event);
+  if (msg.type === 'ack' || msg.type === 'nack') return send('holo:wsReply', msg); // подтверждение правки документа
   if (msg.type === 'event') {
     const ev = msg.event;
     if (ev.seq <= lastSeq) return;
@@ -327,6 +334,15 @@ function registerIpc() {
     return jsonRequest(method, p, body);
   });
 
+  // Правки и курсоры онлайн-документов — по уже открытому WebSocket: быстрее HTTP и не тратят
+  // лимит операций. false — сокета сейчас нет, окно отправит правку запасным путём (HTTP).
+  ipcMain.handle('holo:wsSend', (_e, msg) => {
+    if (!msg || typeof msg !== 'object' || !/^doc\./.test(String(msg.t))) return false;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify(msg));
+    return true;
+  });
+
   // Загрузка файла в 3 шага: prepare → байты напрямую в хранилище → commit.
   // На Vercel байты идут прямо в Vercel Blob по одноразовому токену, минуя функцию.
   ipcMain.handle('holo:upload', async (_e, { localPath, data, name, scope, title, description, fileId }) => {
@@ -353,7 +369,7 @@ function registerIpc() {
         const r = await readResult(res);
         if (!r.ok) return r;
       }
-      return await jsonRequest('POST', '/api/files/commit', {
+      const done = await jsonRequest('POST', '/api/files/commit', {
         key: grant.key,
         name: grant.name,
         scope: scope === 'chat' ? 'chat' : 'library',
@@ -361,6 +377,10 @@ function registerIpc() {
         description,
         fileId,
       });
+      // Свой файл сразу в кэш: у загрузившего он откроется мгновенно, без скачивания обратно.
+      const f = done.ok && done.data && done.data.file;
+      if (f) fileCache.seed(f.id, f.version, { localPath, data, mime: f.mime });
+      return done;
     } catch (err) {
       return { ok: false, status: 0, error: err?.message?.startsWith('Vercel Blob') ? err.message : networkError(err) };
     }
@@ -395,16 +415,11 @@ function registerIpc() {
     }
   });
 
+  // Содержимое файлов — через кэш на диске (electron/file-cache.cjs): версия файла не меняется,
+  // поэтому модель на 100+ МБ скачивается один раз, а не при каждом открытии.
   ipcMain.handle('holo:fetchBinary', async (_e, { path: p }) => {
     if (!/^\/api\//.test(p)) return { ok: false, error: 'Недопустимый путь' };
-    try {
-      const res = await rawRequest('GET', p, { timeout: 5 * 60 * 1000 });
-      if (!res.ok) return await readResult(res);
-      const buf = new Uint8Array(await res.arrayBuffer());
-      return { ok: true, mime: res.headers.get('content-type') || 'application/octet-stream', data: buf };
-    } catch (err) {
-      return { ok: false, status: 0, error: networkError(err) };
-    }
+    return fileCache.fetchBinary(p);
   });
 
   ipcMain.handle('holo:download', async (_e, { fileId, name, version }) => {
@@ -658,6 +673,27 @@ function maskChromeHeaders(ses) {
   });
 }
 
+/**
+ * Прошлые неудачные попытки входа (из встроенной страницы) Google запоминает в своих куках
+ * этого профиля и дальше блокирует его целиком — даже в нормальном окне входа. Если входа
+ * в Google в профиле ещё нет, перед новым входом стираем только данные Google; вход на сам
+ * сайт (ChatGPT, DeepSeek…) и всё остальное не трогаем.
+ */
+async function resetGoogleTraces(ses) {
+  try {
+    const all = await ses.cookies.get({});
+    const google = all.filter((c) => /(^|\.)google\.[a-z.]+$|(^|\.)youtube\.com$/i.test((c.domain || '').replace(/^\./, '')));
+    if (google.some((c) => /^(SID|__Secure-1PSID|__Secure-3PSID)$/.test(c.name))) return; // уже вошли в Google
+    for (const c of google) {
+      const host = (c.domain || '').replace(/^\./, '');
+      await ses.cookies.remove(`http${c.secure ? 's' : ''}://${host}${c.path || '/'}`, c.name).catch(() => {});
+    }
+    await ses.clearStorageData({ origin: 'https://accounts.google.com' }).catch(() => {});
+  } catch {
+    /* не критично */
+  }
+}
+
 function trackLoginContents(wc) {
   const id = wc.id;
   loginContents.add(id);
@@ -669,11 +705,16 @@ function registerLoginWindow() {
   ipcMain.handle('holo:openLoginWindow', (_e, opts) => openLoginWindow(opts));
 }
 
-function openLoginWindow({ partition, url, title }) {
+/** Вход, только что завершённый в окне входа: partition → { at, url }. Защита от повторного открытия окна. */
+const recentLogins = new Map();
+
+function openLoginWindow({ partition, url, title, returnHost }) {
   {
     if (!AI_PARTITION.test(partition || '') || !/^https:\/\//.test(url || '')) return { ok: false };
     const existing = loginWindows.get(partition);
     if (existing && !existing.isDestroyed()) {
+      // Новый переход на Google из встроенной страницы — продолжаем его в уже открытом окне.
+      if (returnHost) existing.loadURL(url).catch(() => {});
       existing.focus();
       return { ok: true };
     }
@@ -705,12 +746,36 @@ function openLoginWindow({ partition, url, title }) {
         : { action: 'deny' },
     );
     w.webContents.on('did-create-window', (child) => trackLoginContents(child.webContents));
+    // Вход, перенесённый из встроенной страницы: когда после Google окно вернулось на сайт —
+    // вход завершён, окно закрываем само, встроенная страница перезагрузится уже с входом.
+    let finishedUrl = ''; // адрес сайта, на который окно вернулось после входа
+    if (returnHost) {
+      let visitedGoogle = GOOGLE_LOGIN_RE.test(url);
+      w.webContents.on('did-navigate', (_e, u) => {
+        if (GOOGLE_LOGIN_RE.test(u)) visitedGoogle = true;
+      });
+      w.webContents.on('did-finish-load', () => {
+        const u = w.webContents.getURL();
+        let host = '';
+        try {
+          host = new URL(u).host;
+        } catch {}
+        if (visitedGoogle && host === returnHost && !finishedUrl) {
+          finishedUrl = u;
+          setTimeout(() => !w.isDestroyed() && w.close(), 1500);
+        }
+      });
+    }
     loginWindows.set(partition, w);
     w.on('closed', () => {
       loginWindows.delete(partition);
-      send('holo:loginWindowClosed', { partition });
+      // Встроенная страница откроет адрес, где закончился вход, — а не перезагрузит страницу
+      // авторизации: та снова уводит на Google, и окно входа открывалось-закрывалось по кругу.
+      if (finishedUrl) recentLogins.set(partition, { at: Date.now(), url: finishedUrl });
+      send('holo:loginWindowClosed', { partition, url: finishedUrl || null });
     });
-    w.loadURL(url).catch(() => {});
+    // Сначала убираем следы прошлых заблокированных попыток Google, потом открываем вход.
+    resetGoogleTraces(ses).finally(() => !w.isDestroyed() && w.loadURL(url).catch(() => {}));
     return { ok: true };
   }
 }
@@ -841,7 +906,33 @@ app.on('web-contents-created', (_e, contents) => {
   });
 
   // Страницы ИИ (webview) — «настоящий Chrome» с первой же загрузки.
-  if (contents.getType() === 'webview') disguiseAsChrome(contents);
+  if (contents.getType() === 'webview') {
+    disguiseAsChrome(contents);
+    // Google не пускает вход во встроенной странице никогда («небезопасный браузер»), а в отдельном
+    // окне с тем же профилем — пускает. Поэтому переход на accounts.google.com во встроенной странице
+    // останавливаем и продолжаем этот же вход в окне входа; после него страница откроет сайт уже с входом.
+    const toLoginWindow = (event, url, isMainFrame = true) => {
+      if (!isMainFrame || !GOOGLE_LOGIN_RE.test(url || '')) return;
+      const partition = partitionBySession.get(contents.session);
+      if (!partition || !AI_PARTITION.test(partition)) return;
+      event.preventDefault();
+      // Вход только что завершился в окне входа — не открываем его заново, а ведём страницу
+      // туда, где вход закончился (иначе страница авторизации снова уводит на Google по кругу).
+      const recent = recentLogins.get(partition);
+      if (recent && Date.now() - recent.at < 10_000) {
+        contents.loadURL(recent.url).catch(() => {});
+        return;
+      }
+      let returnHost = '';
+      try {
+        returnHost = new URL(contents.getURL()).host;
+      } catch {}
+      openLoginWindow({ partition, url, title: returnHost || 'Google', returnHost: returnHost || 'none' });
+      send('holo:loginRedirected', { partition });
+    };
+    contents.on('will-navigate', (e, url) => toLoginWindow(e, url));
+    contents.on('will-redirect', (e, url, _inPlace, isMainFrame) => toLoginWindow(e, url, isMainFrame));
+  }
 
   // Окна входа из window.open получают тот же User-Agent (перезагрузка не нужна —
   // она ломает окна, которые сайт сначала открывает как about:blank).
@@ -926,6 +1017,7 @@ app.whenReady().then(() => {
     getWindow: () => win,
     send,
     prepareSession: maskChromeHeaders,
+    resetGoogle: resetGoogleTraces,
     trackContents: trackLoginContents,
     preload: LOGIN_PRELOAD,
   });

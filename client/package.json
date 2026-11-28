@@ -1,7 +1,7 @@
 {
   "name": "holo",
   "productName": "Holo",
-  "version": "0.4.8",
+  "version": "5.0.7",
   "private": true,
   "description": "Holo — приватное рабочее пространство для разработки игры",
   "author": "Holo",
@@ -47,7 +47,8 @@
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "yjs": "13.6.33"
   },
   "devDependencies": {
     "@types/react": "^18.3.12",

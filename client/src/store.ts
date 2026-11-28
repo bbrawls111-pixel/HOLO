@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { api } from './api';
 import notifySoundUrl from './assets/notify.mp3';
+import { callPreview } from './callMessage';
 import type { Board, Bootstrap, Channel, HoloEvent, HoloFile, Me, Message, Stats, User } from './types';
 
 export type Page = 'home' | 'library' | 'chat' | 'docs' | 'charts' | 'structures' | 'history' | 'trash' | 'settings';
@@ -109,15 +110,35 @@ export function toast(text: string, kind: Toast['kind'] = 'error') {
   setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), 4500);
 }
 
+// Диалоги идут по очереди: если открыть новый, пока виден другой (например, скачали несколько
+// файлов подряд), он подождёт. Раньше новый диалог затирал старый, и вопрос про первые файлы терялся.
+const dialogQueue: DialogState[] = [];
+function showDialog(d: DialogState) {
+  const done = d.resolve as (v: unknown) => void;
+  const queued = {
+    ...d,
+    resolve: (v: unknown) => {
+      done(v);
+      // Overlays сначала вызывает resolve, потом убирает диалог — следующий показываем после этого.
+      setTimeout(() => {
+        const next = dialogQueue.shift();
+        if (next) set({ dialog: next });
+      }, 0);
+    },
+  } as DialogState;
+  if (useStore.getState().dialog) dialogQueue.push(queued);
+  else set({ dialog: queued });
+}
+
 export function askText(title: string, value = '', confirmText = 'OK'): Promise<string | null> {
   return new Promise((resolve) =>
-    set({ dialog: { kind: 'prompt', title, value, confirmText, resolve: (v) => resolve(v as string | null) } }),
+    showDialog({ kind: 'prompt', title, value, confirmText, resolve: (v) => resolve(v as string | null) } as DialogState),
   );
 }
 
 export function confirmAction(title: string, message: string, confirmText = 'Удалить'): Promise<boolean> {
   return new Promise((resolve) =>
-    set({ dialog: { kind: 'confirm', title, message, confirmText, danger: true, resolve: (v) => resolve(!!v) } }),
+    showDialog({ kind: 'confirm', title, message, confirmText, danger: true, resolve: (v) => resolve(!!v) } as DialogState),
   );
 }
 
@@ -131,18 +152,16 @@ export function askLibrary(opts: {
   confirmText?: string;
 }): Promise<LibraryForm | null> {
   return new Promise((resolve) =>
-    set({
-      dialog: {
-        kind: 'library',
-        title: opts.title ?? 'Сохранить в библиотеку?',
-        message: opts.message,
-        fileName: opts.fileName,
-        preview: opts.preview,
-        value: { title: opts.initial?.title ?? '', description: opts.initial?.description ?? '' },
-        confirmText: opts.confirmText ?? 'Сохранить',
-        resolve,
-      },
-    }),
+    showDialog({
+      kind: 'library',
+      title: opts.title ?? 'Сохранить в библиотеку?',
+      message: opts.message,
+      fileName: opts.fileName,
+      preview: opts.preview,
+      value: { title: opts.initial?.title ?? '', description: opts.initial?.description ?? '' },
+      confirmText: opts.confirmText ?? 'Сохранить',
+      resolve,
+    } as DialogState),
   );
 }
 
@@ -368,6 +387,32 @@ export function applyEvent(ev: HoloEvent) {
       removeBoard(p.id);
       pushActivity(ev);
       break;
+    // Частичное обновление доски (снимок онлайн-документа, снятое приглашение) — без текста целиком.
+    case 'board.patch': {
+      const { id, ...fields } = p as { id: number } & Partial<Board>;
+      const cur = s.boards[id];
+      if (cur) upsertBoard({ ...cur, ...fields });
+      break;
+    }
+    case 'doc.invite':
+      if (p.to === s.me?.id) {
+        const from = s.users[p.from]?.nickname ?? 'Напарник';
+        toast(`${from} приглашает вас в онлайн-документ «${p.title}» — он уже в «Документах»`, 'info');
+        playNotifySound();
+        if (!document.hasFocus()) {
+          try {
+            const n = new Notification('Онлайн-документ', { body: `${from} приглашает редактировать вместе: «${p.title}»`, silent: true });
+            n.onclick = () => {
+              window.focus();
+              navigate('docs');
+              set((st) => ({ openBoard: { ...st.openBoard, doc: p.boardId } }));
+            };
+          } catch {
+            /* уведомления недоступны */
+          }
+        }
+      }
+      break;
   }
   eventBus.dispatchEvent(new CustomEvent(ev.type, { detail: ev }));
 }
@@ -399,7 +444,8 @@ function notify(m: Message) {
   const author = s.users[m.userId]?.nickname || 'Сообщение';
   try {
     // Системный звук выключаем — играет свой, тише.
-    const n = new Notification(author, { body: m.text || (m.file ? `📎 ${m.file.name}` : ''), silent: true });
+    const body = callPreview(m.text, false) ?? (m.text || (m.file ? `Файл: ${m.file.name}` : ''));
+    const n = new Notification(author, { body, silent: true });
     n.onclick = () => openChat('dm');
   } catch {
     /* уведомления недоступны */

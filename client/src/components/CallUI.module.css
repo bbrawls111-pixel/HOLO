@@ -115,7 +115,8 @@
   background: rgba(15, 15, 24, 0.96);
   backdrop-filter: blur(14px);
   box-shadow: 0 30px 70px -20px rgba(0, 0, 0, 0.9);
-  animation: slideInRight 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: callSlideUp 0.34s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform 0.34s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.25s ease;
 }
 .miniTop {
   display: flex;
@@ -422,7 +423,7 @@
   backdrop-filter: blur(6px);
 }
 .picker {
-  width: 760px;
+  width: min(760px, 92vw);
   max-height: 80vh;
   padding: 20px;
   display: flex;
@@ -478,4 +479,91 @@
 .srcIcon {
   width: 16px;
   height: 16px;
+}
+
+/* ---------- панель звонка прячется вниз и выезжает снизу ---------- */
+.miniHidden {
+  transform: translateY(calc(100% + 80px));
+  opacity: 0;
+  pointer-events: none;
+}
+.hideBtn {
+  margin-left: auto;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.hideBtn:hover {
+  background: var(--panel-3);
+  color: var(--text);
+}
+.callTab {
+  position: fixed;
+  right: 20px;
+  bottom: 52px;
+  z-index: 129;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px 6px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-2);
+  background: rgba(15, 15, 24, 0.96);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.9);
+  color: var(--text-2);
+  cursor: pointer;
+  font: inherit;
+  animation: callSlideUp 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.callTab:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.tabAvatar {
+  display: grid;
+  border-radius: 50%;
+  transition: box-shadow 0.15s;
+}
+.tabText {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.2;
+}
+.tabText strong {
+  font-size: 12.5px;
+  color: var(--text);
+}
+.tabText span {
+  font-size: 11px;
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+.tabMuted {
+  color: var(--red);
+}
+
+@keyframes callSlideUp {
+  from {
+    transform: translateY(calc(100% + 80px));
+    opacity: 0;
+  }
+}
+.volPct {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.volBoost {
+  color: var(--amber);
 }

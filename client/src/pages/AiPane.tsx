@@ -58,6 +58,8 @@ export interface AiSession {
 interface AiState {
   sessions: AiSession[];
   active: Record<AiProvider, string>;
+  /** Последний выданный номер аккаунта — номера удалённых сессий не выдаются снова (там остался их вход). */
+  lastAccount?: Partial<Record<AiProvider, number>>;
 }
 
 const STORAGE_KEY = 'holo.ai.v2';
@@ -80,6 +82,11 @@ const DEFAULT: AiState = {
   },
 };
 
+/** Следующий свободный номер аккаунта для сервиса — у каждой сессии свой профиль и свой вход. */
+function nextAccount(sessions: AiSession[], provider: AiProvider, last = 0) {
+  return Math.max(0, last, ...sessions.filter((s) => s.provider === provider).map((s) => s.account)) + 1;
+}
+
 function load(): AiState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -92,6 +99,16 @@ function load(): AiState {
           saved.active[d.provider] = d.id;
         }
       }
+      // Раньше новая сессия по умолчанию получала аккаунт 1 и делила вход с основной.
+      // Каждой сессии — свой аккаунт: повторяющиеся номера разводим (первая сессия с номером его сохраняет).
+      const used = new Map<AiProvider, Set<number>>();
+      for (const s of saved.sessions) {
+        const set = used.get(s.provider) ?? new Set<number>();
+        used.set(s.provider, set);
+        if (set.has(s.account)) s.account = nextAccount(saved.sessions, s.provider);
+        set.add(s.account);
+      }
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
       return saved;
     }
   } catch {
@@ -157,8 +174,14 @@ export function AiPane({ provider, visible }: { provider: AiProvider; visible: b
   // Окно входа закрыли — перезагружаем страницы этого аккаунта, вход уже в общих куках.
   useEffect(
     () =>
-      window.holo.on('holo:loginWindowClosed', ({ partition }: { partition: string }) => {
-        for (const s of ai.sessions) if (s.provider === provider && partitionOf(s) === partition) views.current[s.id]?.reload();
+      window.holo.on('holo:loginWindowClosed', ({ partition, url }: { partition: string; url?: string | null }) => {
+        for (const s of ai.sessions) {
+          if (s.provider !== provider || partitionOf(s) !== partition) continue;
+          // Вход завершён — открываем сайт там, где закончилось окно входа. Перезагрузка страницы
+          // авторизации снова уводила на Google, и окно открывалось-закрывалось по кругу.
+          if (url) views.current[s.id]?.loadURL(url);
+          else views.current[s.id]?.reload();
+        }
       }),
     [ai.sessions, provider],
   );
@@ -168,7 +191,7 @@ export function AiPane({ provider, visible }: { provider: AiProvider; visible: b
     () =>
       window.holo.on('holo:loginRedirected', ({ partition }: { partition: string }) => {
         if (visible && session && partitionOf(session) === partition)
-          toast('Вход через Google открыт в отдельном окне — нажмите там «Продолжить с Google». После входа закройте окно.', 'info');
+          toast('Вход через Google продолжится в отдельном окне — после входа оно закроется само, а страница обновится.', 'info');
       }),
     [visible, session],
   );
@@ -258,7 +281,6 @@ function Capture3DButton({ partition, open, onToggle }: { partition: string; ope
 function SessionMenu({ provider, onClose }: { provider: AiProvider; onClose: () => void }) {
   const ai = useAi();
   const [name, setName] = useState('');
-  const [account, setAccount] = useState(1);
   const ref = useRef<HTMLDivElement>(null);
   const list = ai.sessions.filter((s) => s.provider === provider);
   const current = activeSession(ai, provider);
@@ -281,9 +303,15 @@ function SessionMenu({ provider, onClose }: { provider: AiProvider; onClose: () 
       id: `${provider}-${Date.now().toString(36)}`,
       provider,
       name: name.trim() || `Сессия ${list.length + 1}`,
-      account,
+      // свой профиль: можно войти в другой аккаунт
+      account: nextAccount(ai.sessions, provider, ai.lastAccount?.[provider]),
     };
-    setAi({ sessions: [...ai.sessions, s], active: { ...ai.active, [provider]: s.id } });
+    setAi({
+      ...ai,
+      sessions: [...ai.sessions, s],
+      active: { ...ai.active, [provider]: s.id },
+      lastAccount: { ...ai.lastAccount, [provider]: s.account },
+    });
     onClose();
   };
 
@@ -294,13 +322,17 @@ function SessionMenu({ provider, onClose }: { provider: AiProvider; onClose: () 
 
   const remove = async (s: AiSession) => {
     if (list.length <= 1) return;
-    if (!(await confirmAction(`Удалить сессию «${s.name}»?`, 'Вход в аккаунт сохранится для других сессий с этим номером.'))) return;
+    if (!(await confirmAction(`Удалить сессию «${s.name}»?`, 'Сессия пропадёт из списка вместе со своим аккаунтом в Holo.'))) return;
     const rest = state.sessions.filter((x) => x.id !== s.id);
     const nextActive = state.active[provider] === s.id ? rest.find((x) => x.provider === provider)!.id : state.active[provider];
-    setAi({ sessions: rest, active: { ...state.active, [provider]: nextActive } });
+    setAi({
+      ...state,
+      sessions: rest,
+      active: { ...state.active, [provider]: nextActive },
+      // номер удалённой сессии больше не выдаём: в её профиле остался вход
+      lastAccount: { ...state.lastAccount, [provider]: Math.max(state.lastAccount?.[provider] ?? 0, s.account) },
+    });
   };
-
-  const accounts = [...new Set(list.map((s) => s.account))].sort();
 
   return (
     <div className={styles.menu} ref={ref}>
@@ -342,16 +374,9 @@ function SessionMenu({ provider, onClose }: { provider: AiProvider; onClose: () 
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && create()}
         />
-        <div className={styles.accRow}>
-          {[1, 2, 3, 4].map((n) => (
-            <button key={n} className={cx(styles.accBtn, account === n && styles.accBtnOn)} onClick={() => setAccount(n)}>
-              {n}
-              {accounts.includes(n) && <span className={styles.dot} />}
-            </button>
-          ))}
-        </div>
         <div className={styles.hint}>
-          Номер аккаунта: одинаковый — общий вход, другой — можно войти в другой аккаунт {PROVIDERS[provider].name}.
+          У каждой сессии свой аккаунт: в новой можно войти в другой аккаунт {PROVIDERS[provider].name}, вход в остальных не
+          меняется.
         </div>
         <button className="btn primary sm" onClick={create}>
           <Plus size={14} /> Создать

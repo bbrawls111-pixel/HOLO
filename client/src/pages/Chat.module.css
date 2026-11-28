@@ -441,3 +441,85 @@
   pointer-events: none;
   animation: popIn 0.18s ease;
 }
+
+/* ---------- итог звонка в чате ---------- */
+.callCard {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 230px;
+  padding: 2px 0;
+}
+.callIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(61, 220, 151, 0.16);
+  color: var(--green);
+}
+.callFailed .callIcon {
+  background: rgba(248, 113, 113, 0.16);
+  color: var(--red);
+}
+.callText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.callText b {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.callText span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.callBack {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(61, 220, 151, 0.14);
+  color: var(--green);
+  cursor: pointer;
+  transition: background 0.15s, transform 0.15s;
+}
+.callBack:hover:not(:disabled) {
+  background: rgba(61, 220, 151, 0.26);
+  transform: scale(1.06);
+}
+.callBack:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* В своём (фиолетовом) пузыре — светлые цвета */
+.mine .callIcon {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+.mine .callFailed .callIcon {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffd0d0;
+}
+.mine .callText span {
+  color: rgba(255, 255, 255, 0.75);
+}
+.mine .callBack {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+.mine .callBack:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.3);
+}

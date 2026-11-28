@@ -269,19 +269,58 @@ function compactGeometry(geo: THREE.BufferGeometry, index: Uint32Array) {
 export async function optimizeModel(
   root: THREE.Object3D,
   target: number,
-): Promise<{ object: THREE.Object3D; before: number; after: number; limited: boolean }> {
+  opts: { exact?: boolean } = {},
+): Promise<{ object: THREE.Object3D; before: number; after: number; limited: boolean; rough: boolean }> {
   const before = modelStats(root).triangles;
-  if (!Number.isFinite(target) || before <= target) return { object: root, before, after: before, limited: false };
-  // Сначала аккуратно (форма уходит не больше чем на 1% размера модели); если до бюджета не дошли — 2%, затем 3%.
-  // Дальше не идём: тонкие детали (клинки, пальцы, края) начинают рваться — лучше честно остановиться.
-  for (const maxError of [0.01, 0.02, 0.03]) {
-    const res = await simplifyOnce(root, target, before, maxError);
-    if (res.after <= target * 1.1 || maxError === 0.03) return { ...res, before, limited: res.after > target * 1.1 };
+  if (!Number.isFinite(target) || before <= target) return { object: root, before, after: before, limited: false, rough: false };
+  const fits = (n: number) => n <= target * 1.1;
+  if (!opts.exact) {
+    // Пресеты: аккуратно (форма уходит не больше чем на 1% размера модели), если не дошли — 2%, затем 3%,
+    // и честно останавливаемся: дальше тонкие детали (клинки, пальцы, края) начинают рваться.
+    let res: { object: THREE.Object3D; after: number } | null = null;
+    const prep = await prepareSimplify(root, false);
+    for (const maxError of [0.01, 0.02, 0.03]) {
+      res = buildSimplified(prep, runSimplify(prep, { ratio: target / before, maxError }));
+      if (fits(res.after)) return { ...res, before, limited: false, rough: false };
+    }
+    return { ...res!, before, limited: true, rough: false };
+  }
+  // Своё число: ищем один общий допуск ошибки для всей модели, при котором она укладывается в бюджет.
+  // Простые по форме части (плоский клинок из сотен тысяч треугольников) тогда сжимаются почти до
+  // минимума, не теряя формы, а бюджет достаётся деталям. При одинаковой пропорции для всех частей
+  // клинок «съедался» в нитку. Сетка готовится один раз, перебирается только допуск.
+  // Предел допуска — 2% размера модели. Проверено на мече: хорошие 1500 и 800 треугольников получаются при 0,1–1%,
+  // а уже на 5–8% плоский клинок (его ширина ~6% длины) схлопывается в линию.
+  const CAP = 0.02;
+  for (const loose of [false, true]) {
+    const prep = await prepareSimplify(root, loose);
+    const count = (e: number) => runSimplify(prep, { maxError: e }).reduce((s, r) => s + r.tris, 0);
+    let hi = CAP;
+    // Не уложились на пределе — пробуем режим с пересчётом нормалей: он при том же допуске
+    // схлопывает жёсткие рёбра и даёт меньше треугольников.
+    if (count(hi) > target) {
+      if (!loose) continue;
+      // Меньше без разрушения формы эта сетка не становится — отдаём модель на пределе допуска
+      // (больше заданного числа, но целую) и честно сообщаем об этом.
+      const res = buildSimplified(prep, runSimplify(prep, { maxError: CAP }));
+      return { ...res, before, limited: !fits(res.after), rough: true };
+    }
+    let lo = 1e-5;
+    for (let i = 0; i < 16; i++) {
+      const mid = Math.sqrt(lo * hi); // поиск по логарифму: допуск меняется на порядки
+      if (count(mid) <= target) hi = mid;
+      else lo = mid;
+    }
+    const res = buildSimplified(prep, runSimplify(prep, { maxError: hi }));
+    return { ...res, before, limited: false, rough: loose || hi > 0.05 };
   }
   throw new Error('unreachable');
 }
 
-async function simplifyOnce(root: THREE.Object3D, target: number, before: number, maxError: number) {
+type SimplifyPrep = Awaited<ReturnType<typeof prepareSimplify>>;
+
+/** Подготовка к упрощению: копия модели и для каждой сетки — склеенные вершины, позиции, атрибуты. */
+async function prepareSimplify(root: THREE.Object3D, loose: boolean) {
   const [{ MeshoptSimplifier }, { mergeVertices }, SkeletonUtils] = await Promise.all([
     import('meshoptimizer'),
     import('three/examples/jsm/utils/BufferGeometryUtils.js'),
@@ -289,19 +328,21 @@ async function simplifyOnce(root: THREE.Object3D, target: number, before: number
   ]);
   await MeshoptSimplifier.ready;
   MeshoptSimplifier.useExperimentalFeatures = true;
-  const ratio = target / before;
   // Ошибка задаётся относительно размера каждой сетки; приводим к размеру всей модели,
   // чтобы маленькие детали (гарда, рукоять) не «съедались» сильнее крупных.
   const modelSize = new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3()).length() || 1;
   const object = SkeletonUtils.clone(root);
   object.userData = { ...root.userData };
-  let after = 0;
   const meshes: THREE.Mesh[] = [];
   object.traverse((o) => (o as THREE.Mesh).isMesh && meshes.push(o as THREE.Mesh));
+  const items = [];
 
   for (const mesh of meshes) {
     let geo = mesh.geometry.clone();
     geo.morphAttributes = {};
+    // Грубый режим: без нормалей вершины на жёстких рёбрах склеиваются — сетку можно упростить сильнее.
+    const hadNormals = !!geo.getAttribute('normal');
+    if (loose) geo.deleteAttribute('normal');
     // Без индекса каждый треугольник «сам по себе» — сначала склеиваем одинаковые вершины.
     geo = mergeVertices(geo);
     const pos = geo.getAttribute('position');
@@ -332,36 +373,60 @@ async function simplifyOnce(root: THREE.Object3D, target: number, before: number
         }
       }
     const meshSize = new THREE.Box3().setFromBufferAttribute(pos as THREE.BufferAttribute).getSize(new THREE.Vector3()).length() || 1;
-    const error = Math.min(1, (maxError * modelSize) / (meshSize * Math.max(1e-6, mesh.matrixWorld.getMaxScaleOnAxis())));
-    const groups = geo.groups.length ? geo.groups : [{ start: 0, count: index.length, materialIndex: 0 }];
-    const parts: Uint32Array[] = [];
+    const errorScale = modelSize / (meshSize * Math.max(1e-6, mesh.matrixWorld.getMaxScaleOnAxis()));
+    const groups = (geo.groups.length ? geo.groups : [{ start: 0, count: index.length, materialIndex: 0 }]).map((g) => ({
+      slice: index.slice(g.start, Math.min(index.length, g.start + g.count)),
+      materialIndex: g.materialIndex ?? 0,
+    }));
+    items.push({ mesh, geo, positions, attrs, stride, weights, errorScale, groups, hadGroups: geo.groups.length > 0, hadNormals });
+  }
+  return { object, items, loose, simplifier: MeshoptSimplifier };
+}
+
+/**
+ * Упростить подготовленные сетки. ratio — доля треугольников у каждой части (пресеты),
+ * без ratio — упрощение только по допуску ошибки (подбор под своё число).
+ */
+function runSimplify(prep: SimplifyPrep, o: { ratio?: number; maxError: number }) {
+  // Флаг Prune (выбросить мелкие отдельные куски) не используем: тонкий клинок для него — такой
+  // «кусок», и на малых бюджетах он пропадал целиком.
+  const flags: 'Prune'[] = [];
+  return prep.items.map((it) => {
+    const error = Math.min(1, o.maxError * it.errorScale);
+    const parts = it.groups.map((g) => {
+      const want = o.ratio === undefined ? 3 : Math.max(3, Math.floor((g.slice.length / 3) * o.ratio) * 3);
+      const [simplified] = it.stride
+        ? prep.simplifier.simplifyWithAttributes(g.slice, it.positions, 3, it.attrs, it.stride, it.weights, null, want, error, flags)
+        : prep.simplifier.simplify(g.slice, it.positions, 3, want, error, flags);
+      return simplified;
+    });
+    return { parts, tris: parts.reduce((s, p) => s + p.length / 3, 0) };
+  });
+}
+
+/** Собрать упрощённую копию модели из результатов runSimplify. */
+function buildSimplified(prep: SimplifyPrep, results: ReturnType<typeof runSimplify>) {
+  let after = 0;
+  prep.items.forEach((it, i) => {
+    const { parts } = results[i];
+    const total = parts.reduce((s, p) => s + p.length, 0);
+    const all = new Uint32Array(total);
     const newGroups: { start: number; count: number; materialIndex: number }[] = [];
     let offset = 0;
-    for (const g of groups) {
-      const slice = index.slice(g.start, Math.min(index.length, g.start + g.count));
-      const want = Math.max(3, Math.floor((slice.length / 3) * ratio) * 3);
-      const [simplified] = stride
-        ? MeshoptSimplifier.simplifyWithAttributes(slice, positions, 3, attrs, stride, weights, null, want, error)
-        : MeshoptSimplifier.simplify(slice, positions, 3, want, error);
-      parts.push(simplified);
-      newGroups.push({ start: offset, count: simplified.length, materialIndex: g.materialIndex ?? 0 });
-      offset += simplified.length;
-    }
-    const all = new Uint32Array(offset);
-    let p = 0;
-    for (const part of parts) {
-      all.set(part, p);
-      p += part.length;
-    }
-    const out = compactGeometry(geo, all);
-    if (geo.groups.length) for (const g of newGroups) out.addGroup(g.start, g.count, g.materialIndex);
+    parts.forEach((part, gi) => {
+      all.set(part, offset);
+      newGroups.push({ start: offset, count: part.length, materialIndex: it.groups[gi].materialIndex });
+      offset += part.length;
+    });
+    const out = compactGeometry(it.geo, all);
+    if (it.hadGroups) for (const g of newGroups) out.addGroup(g.start, g.count, g.materialIndex);
+    if (prep.loose && it.hadNormals) out.computeVertexNormals();
     out.computeBoundingBox();
     out.computeBoundingSphere();
-    mesh.geometry = out;
-    after += all.length / 3;
-  }
-  void before;
-  return { object, after: Math.round(after) };
+    it.mesh.geometry = out;
+    after += total / 3;
+  });
+  return { object: prep.object, after: Math.round(after) };
 }
 
 export function modelStats(object: THREE.Object3D) {

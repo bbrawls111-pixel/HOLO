@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { api } from './api';
+import { callText } from './callMessage';
 import { DM_CHANNEL, eventBus, toast, useStore } from './store';
 import type { HoloEvent, Message } from './types';
 
@@ -119,7 +120,11 @@ async function signal(payload: Record<string, unknown>) {
   }
 }
 
-// ------------------------------------------------------------------ звуки (тихо, ~30%)
+// ------------------------------------------------------------------ звуки
+// Входящий звонок громкий (его нельзя пропустить), гудки и сигнал завершения — потише.
+const RING_VOLUME = 0.2;
+const RINGBACK_VOLUME = 0.08;
+const END_VOLUME = 0.08;
 let toneCtx: AudioContext | null = null;
 let toneTimer: ReturnType<typeof setInterval> | undefined;
 function playTone(kind: 'ring' | 'back' | 'end') {
@@ -138,17 +143,59 @@ function playTone(kind: 'ring' | 'back' | 'end') {
     o.start(ctx.currentTime + at);
     o.stop(ctx.currentTime + at + dur + 0.05);
   };
+  // Входящий — как настоящий телефонный звонок: металлический колокольчик (несколько негармоничных
+  // призвуков) с дребезгом молоточка ~24 Гц, двойная трель «дзынь-дзынь» и пауза.
+  const bell = (at: number, dur: number, vol = RING_VOLUME) => {
+    const t0 = ctx.currentTime + at;
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(0, t0);
+    out.gain.linearRampToValueAtTime(vol, t0 + 0.015);
+    out.gain.setValueAtTime(vol, t0 + dur - 0.06);
+    out.gain.linearRampToValueAtTime(0, t0 + dur);
+    const trem = ctx.createGain();
+    trem.gain.value = 0.55;
+    const lfo = ctx.createOscillator();
+    lfo.type = 'square';
+    lfo.frequency.value = 24;
+    const depth = ctx.createGain();
+    depth.gain.value = 0.45;
+    lfo.connect(depth).connect(trem.gain);
+    trem.connect(out).connect(ctx.destination);
+    const nodes: OscillatorNode[] = [lfo];
+    for (const [f, v] of [
+      [1180, 1],
+      [1240, 0.7],
+      [2950, 0.35],
+      [4420, 0.15],
+    ]) {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.value = f;
+      g.gain.value = v / 2.2;
+      o.connect(g).connect(trem);
+      nodes.push(o);
+    }
+    for (const n of nodes) {
+      n.start(t0);
+      n.stop(t0 + dur + 0.05);
+    }
+  };
   const pattern = () => {
-    if (kind === 'ring') [659, 784, 988, 784].forEach((f, i) => beep(f, i * 0.16, 0.15, 0.07));
-    else if (kind === 'back') beep(440, 0, 0.9, 0.035);
+    if (kind === 'ring') {
+      bell(0, 0.42);
+      bell(0.62, 0.42);
+    }
+    // Исходящий — обычный гудок вызова: 425 Гц, секунда звука и пауза.
+    else if (kind === 'back') beep(425, 0, 1.0, RINGBACK_VOLUME);
   };
   if (kind === 'end') {
-    beep(523, 0, 0.18, 0.05);
-    beep(392, 0.2, 0.25, 0.05);
+    beep(523, 0, 0.18, END_VOLUME);
+    beep(392, 0.2, 0.25, END_VOLUME);
     return;
   }
   pattern();
-  toneTimer = setInterval(pattern, kind === 'ring' ? 2200 : 3000);
+  toneTimer = setInterval(pattern, kind === 'ring' ? 3000 : 4000);
 }
 function stopTone() {
   clearInterval(toneTimer);
@@ -247,11 +294,14 @@ async function createPeer(isPolite: boolean) {
     const mid = e.transceiver.mid;
     const stream = new MediaStream([e.track]);
     if (e.track.kind === 'audio') {
+      // Chromium отдаёт звук WebRTC в Web Audio, только пока поток играет в каком-то <audio>:
+      // элемент играет беззвучно, а слышно через усилитель (громкость до 300%).
       remoteAudio ??= new Audio();
       remoteAudio.autoplay = true;
+      remoteAudio.muted = true;
       remoteAudio.srcObject = stream;
-      remoteAudio.volume = get().volume;
       void remoteAudio.play().catch(() => {});
+      routeBoost(stream);
       set({ remoteAudio: stream });
     } else if (mid === '1') set({ remoteCam: stream });
     else if (mid === '2') set({ remoteScreen: stream });
@@ -463,7 +513,11 @@ export function endCall(reason = 'Звонок завершён', silentPeer = f
   // Итог звонка в чате пишет вызывающий — один раз.
   if (s.outgoing) {
     const dur = s.startedAt ? fmtDuration(Date.now() - s.startedAt) : null;
-    const text = dur ? `📞 ${s.videoInvite ? 'Видеозвонок' : 'Звонок'} · ${dur}` : `📞 ${reason === 'Вызов отклонён' ? 'Звонок отклонён' : 'Пропущенный звонок'}`;
+    const text = callText({
+      kind: dur ? 'done' : reason === 'Вызов отклонён' ? 'declined' : 'missed',
+      video: s.videoInvite,
+      duration: dur,
+    });
     void api<Message>('POST', `/api/channels/${DM_CHANNEL}/messages`, { text }).catch(() => {});
   }
   finish(reason);
@@ -510,6 +564,8 @@ function cleanup() {
     remoteAudio.srcObject = null;
     remoteAudio = null;
   }
+  boostSrc?.disconnect();
+  boostSrc = null;
 }
 
 export const fmtDuration = (ms: number) => {
@@ -570,10 +626,52 @@ export async function stopScreen() {
   sendState();
 }
 
+export const MAX_VOLUME = 3; // 300%
+
 export function setVolume(v: number) {
-  set({ volume: v });
-  if (remoteAudio) remoteAudio.volume = v;
+  const vol = Math.min(MAX_VOLUME, Math.max(0, v));
+  set({ volume: vol });
+  try {
+    localStorage.setItem(VOLUME_KEY, String(vol));
+  } catch {}
+  if (boostCtx && boostGain) boostGain.gain.setTargetAtTime(vol, boostCtx.currentTime, 0.03);
 }
+
+// ------------------------------------------------------------------ усиление голоса собеседника
+const VOLUME_KEY = 'holo.call.volume';
+let boostCtx: AudioContext | null = null;
+let boostGain: GainNode | null = null;
+let boostSrc: MediaStreamAudioSourceNode | null = null;
+
+function savedVolume() {
+  try {
+    const v = Number(localStorage.getItem(VOLUME_KEY));
+    return Number.isFinite(v) && v > 0 ? Math.min(MAX_VOLUME, v) : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function routeBoost(stream: MediaStream) {
+  if (!boostCtx) {
+    boostCtx = new AudioContext();
+    boostGain = boostCtx.createGain();
+    // Ограничитель: на усилении до 300% громкие места не хрипят, а прижимаются.
+    const limiter = boostCtx.createDynamicsCompressor();
+    limiter.threshold.value = -3;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.15;
+    boostGain.connect(limiter).connect(boostCtx.destination);
+  }
+  boostSrc?.disconnect();
+  boostSrc = boostCtx.createMediaStreamSource(stream);
+  boostSrc.connect(boostGain!);
+  boostGain!.gain.value = get().volume;
+  void boostCtx.resume();
+}
+set({ volume: savedVolume() }); // громкость собеседника запоминается между звонками
 
 export async function switchMic(deviceId: string) {
   try {

@@ -58,7 +58,27 @@ export function createPrompt(request: string) {
   ].join('\n');
 }
 
-export function continuePrompt(opts: { title: string; before: string; fragment: string; wish: string }) {
+export function continuePrompt(opts: { title: string; before: string; fragment: string; after?: string; wish: string }) {
+  // Курсор или выделенное пустое место: пишем новый текст ровно в эту точку.
+  if (!opts.fragment.trim()) {
+    const lines = [
+      PERSONA,
+      '',
+      'Режим «Додумывание». Пользователь отметил место в документе, откуда нужно продолжить. Напиши новый текст,',
+      'который встанет ровно в это место: логичное продолжение по смыслу и хронологии того, что написано выше —',
+      'следующее событие, шаг, мысль или раздел. Сохраняй стиль, тон, лицо повествования, имена и факты.',
+      'Не пересказывай и не повторяй уже написанное, не противоречь ему. Ответ — только новый текст,',
+      'без вступлений и пояснений. Объём — один-три абзаца, если пользователь не попросил иначе.',
+      '',
+      `Название документа: «${opts.title.trim() || 'Без названия'}».`,
+    ];
+    if (opts.before.trim()) lines.push('', 'Текст документа до этого места:', quote(tail(opts.before, 12000)));
+    else lines.push('', 'Выше этого места текста нет — начни документ по названию и пожеланию.');
+    if (opts.after?.trim())
+      lines.push('', 'Текст, который идёт после этого места (новый текст должен плавно к нему подвести):', quote(opts.after.slice(0, 2500)));
+    lines.push('', 'Пожелание пользователя: ' + (opts.wish.trim() || 'нет, просто продолжи логично.'));
+    return lines.join('\n');
+  }
   const lines = [
     PERSONA,
     '',

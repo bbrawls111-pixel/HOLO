@@ -19,14 +19,21 @@ const FMT_OPTIONS: { id: Fmt; label: string; hint: string }[] = [
 const FMT_KEY = 'holo.3d.format';
 const OPT_KEY = 'holo.3d.optimize';
 // Те же уровни, что в three3d.ts (сам модуль three грузится лениво, при скачивании).
-type OptLevel = 'off' | 'auto' | '100k' | '20k' | '5k';
+type OptLevel = 'off' | 'auto' | '100k' | '20k' | '5k' | 'custom';
 const OPT_OPTIONS: { id: OptLevel; label: string; hint: string }[] = [
   { id: 'off', label: 'Без', hint: 'Сетка как есть' },
   { id: 'auto', label: 'Авто', hint: 'До 50 000 треугольников — обычный игровой ассет' },
   { id: '100k', label: '100k', hint: 'До 100 000 — герой / крупный план' },
   { id: '20k', label: '20k', hint: 'До 20 000 — второстепенные объекты' },
   { id: '5k', label: '5k', hint: 'До 5 000 — мобильные игры, дальние LOD' },
+  { id: 'custom', label: 'Своё', hint: 'Своё число — модель упростится ровно до него (мелким предметам хватает сотен)' },
 ];
+const CUSTOM_KEY = 'holo.3d.optimize.custom';
+const parseTris = (s: string) => {
+  const t = s.trim().toLowerCase().replace(/\s/g, '').replace(',', '.');
+  const n = /k$|к$/.test(t) ? parseFloat(t) * 1000 : parseFloat(t);
+  return Number.isFinite(n) ? Math.round(n) : NaN;
+};
 
 /** Подписка на файлы 3D-моделей, которые загрузила страница в этой сессии. */
 export function useCaptured(partition: string) {
@@ -53,7 +60,9 @@ async function downloadAs(
   item: Captured3D,
   fmtIn: Fmt,
   opt: OptLevel,
+  custom = 0,
 ): Promise<{ path: string; files: number; tris?: [number, number] }> {
+  if (opt === 'custom' && !(custom >= 12)) throw new Error('Укажите своё число треугольников — от 12, например 800 или 1.5k');
   // Оптимизация — это пересборка модели, поэтому «Исходник» тогда сохраняем как GLB.
   const fmt: Fmt = fmtIn === 'original' && opt !== 'off' ? 'glb' : fmtIn;
   if (fmt === 'original') {
@@ -68,9 +77,10 @@ async function downloadAs(
   const loaded = await loadModel(buf, item.name).catch((e) => {
     throw new Error(`Не удалось открыть ${item.name}: ${e.message}. Попробуйте «Исходник».`);
   });
-  const target = OPT_LEVELS.find((o) => o.id === opt)?.target ?? Infinity;
-  const { object, before, after } = await optimizeModel(loaded.object, target);
-  const suffix = opt !== 'off' && after < before ? `-${opt}` : '';
+  const target = opt === 'custom' ? custom : OPT_LEVELS.find((o) => o.id === opt)?.target ?? Infinity;
+  // Пресеты останавливаются, когда форма начинает портиться; своё число — упрощаем до него.
+  const { object, before, after } = await optimizeModel(loaded.object, target, { exact: opt === 'custom' });
+  const suffix = opt !== 'off' && after < before ? `-${opt === 'custom' ? after : opt}` : '';
   const out = await exportModel(object, loaded.animations, fmt, stem(item.name) + suffix);
   const saved = await window.holo.saveFiles(`${item.groupLabel}-${stem(item.name)}-${fmt}${suffix}`, out);
   if (!saved.ok || !saved.path) throw new Error(saved.error || 'Не удалось сохранить');
@@ -95,6 +105,21 @@ export function Capture3DPanel({ partition, onClose }: { partition: string; onCl
       return 'off';
     }
   });
+  const [customText, setCustomText] = useState(() => {
+    try {
+      return localStorage.getItem(CUSTOM_KEY) || '1500';
+    } catch {
+      return '1500';
+    }
+  });
+  const changeCustom = (s: string) => {
+    setCustomText(s);
+    try {
+      localStorage.setItem(CUSTOM_KEY, s);
+    } catch {
+      /* не критично */
+    }
+  };
   const pickOpt = (o: OptLevel) => {
     setOpt(o);
     try {
@@ -130,7 +155,7 @@ export function Capture3DPanel({ partition, onClose }: { partition: string; onCl
   const save = async (item: Captured3D, toLibrary: boolean) => {
     setBusy(item.id + toLibrary);
     try {
-      const r = await downloadAs(partition, item, fmt, opt);
+      const r = await downloadAs(partition, item, fmt, opt, parseTris(customText));
       const tri = r.tris ? ` · треугольников ${r.tris[0].toLocaleString('ru-RU')} → ${r.tris[1].toLocaleString('ru-RU')}` : '';
       toast(`Сохранено в «Загрузки/Holo/3D» — файлов: ${r.files}${tri}`, 'info');
       if (!toLibrary) return;
@@ -193,8 +218,26 @@ export function Capture3DPanel({ partition, onClose }: { partition: string; onCl
             </button>
           ))}
         </div>
+        {opt === 'custom' && (
+          <div className={styles.formatChips} style={{ marginTop: 6, alignItems: 'center' }}>
+            <input
+              className="input"
+              style={{ width: 110, height: 28, fontSize: 12.5 }}
+              value={customText}
+              inputMode="numeric"
+              placeholder="например 800"
+              onChange={(e) => changeCustom(e.target.value)}
+            />
+            {[300, 800, 1500, 3000].map((n) => (
+              <button key={n} className={cx(styles.fmt, parseTris(customText) === n && styles.fmtOn)} onClick={() => changeCustom(String(n))}>
+                {n >= 1000 ? `${n / 1000}k` : n}
+              </button>
+            ))}
+          </div>
+        )}
         <div className={styles.fmtHint}>
           {OPT_OPTIONS.find((o) => o.id === opt)?.hint}
+          {opt === 'custom' && parseTris(customText) >= 12 ? ` · ${parseTris(customText).toLocaleString('ru-RU')} треуг.` : ''}
           {opt !== 'off' && fmt === 'original' ? ' · сохранится как GLB' : ''}
         </div>
       </div>

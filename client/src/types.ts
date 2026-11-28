@@ -75,6 +75,11 @@ export interface Board<T = unknown> {
   data: T;
   private: boolean;
   ownerId: number | null;
+  /** Онлайн-документ: редактируется вместе, правки видны сразу (Yjs). */
+  online?: boolean;
+  /** Кого пригласили и кто ещё не открыл документ. */
+  inviteTo?: number | null;
+  invitedBy?: number | null;
   version: number;
   createdBy: number | null;
   createdAt: number;
@@ -193,6 +198,8 @@ export interface HoloBridge {
   capturedFetch(partition: string, id: string): Promise<{ ok: boolean; name?: string; data?: Uint8Array; error?: string }>;
   openLoginWindow(partition: string, url: string, title?: string): Promise<{ ok: boolean }>;
   appVersion(): Promise<string>;
+  /** Сообщение онлайн-документа в WebSocket; false — сокета сейчас нет. */
+  wsSend(msg: { t: string; board: number } & Record<string, unknown>): Promise<boolean>;
   monoAi: {
     status(): Promise<MonoAiResult<{ connected: boolean }>>;
     connect(): Promise<MonoAiResult<{ connected: boolean; pending?: boolean }>>;

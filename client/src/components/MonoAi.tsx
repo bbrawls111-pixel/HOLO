@@ -28,7 +28,7 @@ export function MonoAiButton(props: {
   title: string;
   text: string;
   textarea: RefObject<HTMLTextAreaElement>;
-  onInsert: (at: number, text: string) => void;
+  onInsert: (start: number, end: number, text: string) => void;
 }) {
   const [menu, setMenu] = useState(false);
   const [mode, setMode] = useState<MonoMode | null>(null);
@@ -151,7 +151,7 @@ function MonoPanel({
   title: string;
   text: string;
   textarea: RefObject<HTMLTextAreaElement>;
-  onInsert: (at: number, text: string) => void;
+  onInsert: (start: number, end: number, text: string) => void;
   connected: boolean;
   connecting: boolean;
   onConnect: () => void;
@@ -187,10 +187,9 @@ function MonoPanel({
     if (mode !== 'continue') return;
     const ta = textarea.current;
     if (!ta) return;
-    const read = () => {
-      if (ta.selectionEnd > ta.selectionStart) setSel({ start: ta.selectionStart, end: ta.selectionEnd });
-    };
-    read();
+    // Выделение текста — продолжить после него; курсор или выделенное пустое место — писать прямо туда.
+    const read = () => setSel({ start: ta.selectionStart, end: ta.selectionEnd });
+    if (ta.selectionEnd > ta.selectionStart) read();
     ta.addEventListener('select', read);
     ta.addEventListener('mouseup', read);
     ta.addEventListener('keyup', read);
@@ -206,6 +205,7 @@ function MonoPanel({
   }, [connected, mode, sel]);
 
   const fragment = sel ? text.slice(sel.start, Math.min(sel.end, text.length)) : '';
+  const atPoint = !!sel && !fragment.trim(); // курсор или пустое место
 
   const run = async () => {
     if (busy) return;
@@ -217,8 +217,8 @@ function MonoPanel({
       if (!input.trim()) return;
       prompt = createPrompt(input);
     } else {
-      if (!sel || !fragment.trim()) return;
-      prompt = continuePrompt({ title, before: text.slice(0, sel.start), fragment, wish: input });
+      if (!sel) return;
+      prompt = continuePrompt({ title, before: text.slice(0, sel.start), fragment, after: text.slice(sel.end), wish: input });
     }
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     reqId.current = id;
@@ -261,11 +261,14 @@ function MonoPanel({
 
   const insert = () => {
     if (!sel || !answer) return;
-    const at = Math.min(sel.end, text.length);
+    // Фрагмент текста — вставляем после него; пустое место — заменяем его продолжением.
+    const at = Math.min(atPoint ? sel.start : sel.end, text.length);
+    const end = Math.min(atPoint ? sel.end : at, text.length);
     const before = text.slice(0, at);
-    const sep = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
-    const piece = sep + answer + (text.slice(at).startsWith('\n') || at >= text.length ? '' : '\n\n');
-    onInsert(at, piece);
+    const after = text.slice(end);
+    const sep = !before.trim() ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+    const tailSep = !after.trim() ? '' : after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+    onInsert(at, end, sep + answer + tailSep);
     // Выделяем вставленное, чтобы было видно, что добавилось.
     requestAnimationFrame(() => {
       const ta = textarea.current;
@@ -312,15 +315,22 @@ function MonoPanel({
         <>
           {mode === 'continue' && (
             <div className={cx(styles.pick, !sel && styles.pickWait)}>
-              {sel && fragment.trim() ? (
+              {sel && !atPoint ? (
                 <>
-                  <span className={styles.pickLabel}>Фрагмент · {fragment.length} симв.</span>
+                  <span className={styles.pickLabel}>Фрагмент · {fragment.length} симв. — продолжу после него</span>
                   <span className={styles.pickText}>{fragment.length > 220 ? fragment.slice(0, 100) + ' … ' + fragment.slice(-100) : fragment}</span>
+                </>
+              ) : sel ? (
+                <>
+                  <span className={styles.pickLabel}>Место в документе — продолжу отсюда</span>
+                  <span className={styles.pickText}>
+                    {text.slice(0, sel.start).trim() ? '… ' + text.slice(0, sel.start).trimEnd().slice(-160) : 'Начало документа'}
+                  </span>
                 </>
               ) : (
                 <>
-                  <PenLine size={15} /> Выделите мышью фрагмент в документе — Mono AI прочитает всё, что выше, и продолжит
-                  по хронологии.
+                  <PenLine size={15} /> Выделите фрагмент — Mono AI продолжит после него. Или кликните / выделите пустое место —
+                  напишет продолжение прямо туда.
                 </>
               )}
             </div>
@@ -346,7 +356,7 @@ function MonoPanel({
               <button
                 className="btn primary sm"
                 onClick={busy ? cancel : run}
-                disabled={!busy && (mode === 'continue' ? !fragment.trim() : !input.trim())}
+                disabled={!busy && (mode === 'continue' ? !sel : !input.trim())}
               >
                 {busy ? <Loader2 size={15} className={styles.spin} /> : <MonoStar size={15} />}
                 {busy ? 'Стоп' : mode === 'ref' ? 'Спросить' : mode === 'create' ? 'Создать' : 'Додумать'}
@@ -375,7 +385,7 @@ function MonoPanel({
             <div className={styles.actions}>
               {mode === 'continue' && (
                 <button className="btn primary sm" onClick={insert}>
-                  <PenLine size={15} /> Вставить после фрагмента
+                  <PenLine size={15} /> {atPoint ? 'Вставить в это место' : 'Вставить после фрагмента'}
                 </button>
               )}
               <button className="btn sm" onClick={run}>

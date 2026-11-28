@@ -24,6 +24,8 @@ export function Sidebar() {
   const unread = useStore((s) => s.unread);
   const connection = useStore((s) => s.connection);
   const totalUnread = Object.values(unread).reduce((a, b) => a + b, 0);
+  // Приглашения в онлайн-документы, которые ещё не открыты.
+  const invites = useStore((s) => Object.values(s.boards).filter((b) => b.online && b.inviteTo === s.me?.id).length);
 
   // Себя показываем первым и всегда «онлайн» — клиент сам шлёт присутствие.
   const team = Object.values(users).sort((a, b) => (a.id === me?.id ? -1 : b.id === me?.id ? 1 : a.id - b.id));
@@ -56,6 +58,11 @@ export function Sidebar() {
             <Icon size={19} strokeWidth={1.7} />
             <span>{label}</span>
             {p === 'chat' && totalUnread > 0 && <span className={styles.badge}>{totalUnread}</span>}
+            {p === 'docs' && invites > 0 && (
+              <span className={styles.badge} title="Приглашения в онлайн-документы">
+                {invites}
+              </span>
+            )}
           </button>
         ))}
       </nav>

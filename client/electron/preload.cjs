@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('holo', {
   saveFiles: (folder, files) => ipcRenderer.invoke('holo:saveFiles', { folder, files }),
   openLoginWindow: (partition, url, title) => ipcRenderer.invoke('holo:openLoginWindow', { partition, url, title }),
   appVersion: () => ipcRenderer.invoke('holo:appVersion'),
+  wsSend: (msg) => ipcRenderer.invoke('holo:wsSend', msg),
   monoAi: {
     status: () => ipcRenderer.invoke('holo:monoAi:status'),
     connect: () => ipcRenderer.invoke('holo:monoAi:connect'),
@@ -40,7 +41,7 @@ contextBridge.exposeInMainWorld('holo', {
     }
   },
   on: (channel, handler) => {
-    const allowed = ['holo:event', 'holo:connection', 'holo:resync', 'holo:loggedOut', 'holo:presence', 'holo:downloaded', 'holo:captured', 'holo:loginWindowClosed', 'holo:loginRedirected', 'holo:monoAi:progress'];
+    const allowed = ['holo:event', 'holo:connection', 'holo:resync', 'holo:loggedOut', 'holo:presence', 'holo:downloaded', 'holo:captured', 'holo:loginWindowClosed', 'holo:loginRedirected', 'holo:monoAi:progress', 'holo:fileProgress', 'holo:wsReply', 'holo:wsHello'];
     if (!allowed.includes(channel)) return () => {};
     const listener = (_e, payload) => handler(payload);
     ipcRenderer.on(channel, listener);

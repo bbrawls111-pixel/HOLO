@@ -1,8 +1,8 @@
 import { BarChart3, BookOpen, CheckSquare, File as FileIcon, Loader2, Network, RotateCcw, Square, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { api } from '../api';
-import { confirmAction, eventBus, refreshStats, toast, useStore } from '../store';
-import type { HoloFile } from '../types';
+import { confirmAction, eventBus, refreshStats, toast, upsertBoard, useStore } from '../store';
+import type { Board, HoloFile } from '../types';
 import { cx, formatBytes, timeAgo } from '../util';
 import styles from './Trash.module.css';
 
@@ -67,8 +67,19 @@ export function Trash() {
     }
   };
 
-  const restore = (list: TrashItem[] | 'all') =>
-    run('/api/trash/restore', list === 'all' ? { all: true } : { items: list.map(({ type, id }) => ({ type, id })) }, 'Восстановлено');
+  const restore = async (list: TrashItem[] | 'all') => {
+    const boards = (list === 'all' ? items ?? [] : list).filter((i) => i.type === 'board');
+    await run('/api/trash/restore', list === 'all' ? { all: true } : { items: list.map(({ type, id }) => ({ type, id })) }, 'Восстановлено');
+    // По личным документам сервер событий не рассылает — без этого вернувшийся документ
+    // пропадал из корзины, но не появлялся в «Документах» до перезапуска.
+    await Promise.all(
+      boards.map((b) =>
+        api<Board>('GET', `/api/boards/${b.id}`)
+          .then(upsertBoard)
+          .catch(() => {}),
+      ),
+    );
+  };
 
   const purge = async (list: TrashItem[] | 'all') => {
     const n = list === 'all' ? items?.length ?? 0 : list.length;

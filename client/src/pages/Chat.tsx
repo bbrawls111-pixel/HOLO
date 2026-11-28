@@ -1,4 +1,8 @@
-import { BookmarkPlus, Check, Download, File as FileIcon, Loader2, Paperclip, Pencil, Phone, SendHorizontal, Trash2, Video, X } from 'lucide-react';
+import {
+  BookmarkPlus, Check, Download, File as FileIcon, Loader2, Paperclip, Pencil, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing,
+  SendHorizontal, Trash2, Video, X,
+} from 'lucide-react';
+import { callPreview, callTitle, parseCallText, type CallInfo } from '../callMessage';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { api, fileContentPath, useBinaryUrl } from '../api';
 import { Avatar } from '../components/Avatar';
@@ -15,6 +19,36 @@ import { startCall, useCall } from '../calls';
 import styles from './Chat.module.css';
 
 const URL_RE = /(https?:\/\/[^\s<]+)/g;
+
+/** Итог звонка в чате: SVG-иконка по типу, длительность и «Перезвонить». */
+function CallCard({ info, mine }: { info: CallInfo; mine: boolean }) {
+  const phase = useCall((s) => s.phase);
+  const failed = info.kind !== 'done';
+  const Icon =
+    info.kind === 'declined' ? PhoneOff : info.kind === 'missed' ? PhoneMissed : info.video ? Video : mine ? PhoneOutgoing : PhoneIncoming;
+  const sub = info.duration ? info.duration : info.kind === 'declined' ? 'Отклонён' : mine ? 'Не ответили' : 'Не отвечен';
+  return (
+    <div className={cx(styles.callCard, failed && styles.callFailed)}>
+      <span className={styles.callIcon}>
+        <Icon size={18} strokeWidth={2.2} />
+      </span>
+      <span className={styles.callText}>
+        <b>{callTitle(info, mine)}</b>
+        <span>
+          {info.video ? <Video size={12} /> : <Phone size={12} />} {sub}
+        </span>
+      </span>
+      <button
+        className={styles.callBack}
+        title={info.video ? 'Перезвонить по видео' : 'Перезвонить'}
+        disabled={phase !== 'idle'}
+        onClick={() => void startCall(info.video)}
+      >
+        {info.video ? <Video size={15} /> : <Phone size={15} />}
+      </button>
+    </div>
+  );
+}
 
 function Linkified({ text }: { text: string }) {
   return (
@@ -117,7 +151,10 @@ function ChatList() {
   const ai = useAi();
   const partner = Object.values(users).find((u) => u.id !== me.id);
   const last = dm?.items[dm.items.length - 1];
-  const lastText = last ? (last.userId === me.id ? 'Вы: ' : '') + (last.text || (last.file ? `📎 ${last.file.name}` : '')) : 'Напишите первым';
+  const lastCall = last ? callPreview(last.text, last.userId === me.id) : null;
+  const lastText = last
+    ? lastCall ?? (last.userId === me.id ? 'Вы: ' : '') + (last.text || (last.file ? `Файл: ${last.file.name}` : ''))
+    : 'Напишите первым';
 
   return (
     <aside className={cx('card', styles.list)}>
@@ -380,10 +417,14 @@ function DmPane({ visible }: { visible: boolean }) {
                           }}
                         />
                       )}
-                      {m.text && (
-                        <div className={cx(styles.text, 'selectable')}>
-                          <Linkified text={m.text} />
-                        </div>
+                      {m.text && parseCallText(m.text) ? (
+                        <CallCard info={parseCallText(m.text)!} mine={mine} />
+                      ) : (
+                        m.text && (
+                          <div className={cx(styles.text, 'selectable')}>
+                            <Linkified text={m.text} />
+                          </div>
+                        )
                       )}
                     </>
                   )}
@@ -394,7 +435,7 @@ function DmPane({ visible }: { visible: boolean }) {
                 </div>
                 {mine && !isEditing && (
                   <div className={styles.msgActions}>
-                    {m.text && (
+                    {m.text && !parseCallText(m.text) && (
                       <button title="Изменить" onClick={() => setEditing({ id: m.id, text: m.text })}>
                         <Pencil size={14} />
                       </button>

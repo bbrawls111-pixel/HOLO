@@ -1,9 +1,10 @@
 import {
-  ChevronDown, Maximize2, Mic, MicOff, Minimize2, MonitorUp, MonitorX, Phone, PhoneOff, Video, VideoOff, Volume2, X,
+  ChevronDown, ChevronUp, Maximize2, Mic, MicOff, Minimize2, MonitorUp, MonitorX, Phone, PhoneOff, Video, VideoOff, Volume2, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  acceptCall, declineCall, endCall, fmtDuration, setVolume, startScreen, stopScreen, switchMic, toggleCam, toggleMic, useCall,
+  acceptCall, declineCall, endCall, fmtDuration, MAX_VOLUME, setVolume, startScreen, stopScreen, switchMic, toggleCam, toggleMic, useCall,
 } from '../calls';
 import { useStore } from '../store';
 import { cx } from '../util';
@@ -78,7 +79,9 @@ function ScreenPicker({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     window.holo.screenSources().then(setSources).catch(() => setSources([]));
   }, []);
-  return (
+  // Через портал: у мини-панели звонка есть backdrop-filter, и внутри неё «полноэкранный» фон
+  // зажимался в её 340 px — меню выбора выглядело сломанным.
+  return createPortal(
     <div className={styles.pickerBackdrop} onMouseDown={onClose}>
       <div className={cx('card', styles.picker)} onMouseDown={(e) => e.stopPropagation()}>
         <div className={styles.pickerHead}>
@@ -105,9 +108,11 @@ function ScreenPicker({ onClose }: { onClose: () => void }) {
               </span>
             </button>
           ))}
+          {sources?.length === 0 && <div className="faint">Не нашёл экранов и окон для показа.</div>}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -133,8 +138,18 @@ function MicMenu({ onClose }: { onClose: () => void }) {
       ))}
       <div className={styles.menuLabel}>
         <Volume2 size={12} /> Громкость собеседника
+        <b className={cx(styles.volPct, volume > 1 && styles.volBoost)}>{Math.round(volume * 100)}%</b>
       </div>
-      <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => setVolume(Number(e.target.value))} />
+      <input
+        type="range"
+        min={0}
+        max={MAX_VOLUME}
+        step={0.05}
+        value={volume}
+        onChange={(e) => setVolume(Number(e.target.value))}
+        onDoubleClick={() => setVolume(1)}
+        title="Двойной клик — 100%"
+      />
     </div>
   );
 }
@@ -181,6 +196,11 @@ export function CallUI() {
   const peer = s.peerId ? users[s.peerId] : undefined;
   const timer = useTimer(s.startedAt);
   const speaking = useSpeaking(s.remoteAudio) > 0.06;
+  // Панель звонка можно убрать вниз — останется плашка, по клику панель выезжает снизу.
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    if (s.phase === 'idle' || s.phase === 'ended') setHidden(false);
+  }, [s.phase]);
 
   if (s.phase === 'idle') return null;
 
@@ -251,7 +271,19 @@ export function CallUI() {
   }
 
   return (
-    <div className={styles.mini}>
+    <>
+      {hidden && (
+        <button className={styles.callTab} onClick={() => setHidden(false)} title="Показать звонок">
+          <span className={cx(styles.tabAvatar, speaking && styles.speaking)}>{peer && <Avatar user={peer} size={28} />}</span>
+          <span className={styles.tabText}>
+            <strong>{peer?.nickname ?? 'Напарник'}</strong>
+            <span>{status}</span>
+          </span>
+          {!s.mic && <MicOff size={14} className={styles.tabMuted} />}
+          <ChevronUp size={16} />
+        </button>
+      )}
+    <div className={cx(styles.mini, hidden && styles.miniHidden)} aria-hidden={hidden}>
       <div className={styles.miniTop}>
         <div className={cx(styles.miniAvatar, speaking && styles.speaking, s.phase === 'outgoing' && styles.calling)}>
           {peer && <Avatar user={peer} size={40} />}
@@ -261,6 +293,9 @@ export function CallUI() {
           <span>{status}</span>
         </div>
         {s.phase === 'active' && <QualityBadge />}
+        <button className={styles.hideBtn} onClick={() => setHidden(true)} title="Скрыть панель звонка">
+          <ChevronDown size={16} />
+        </button>
       </div>
       {remoteMain && s.phase === 'active' && (
         <div className={styles.miniVideo} onClick={() => useCall.setState({ expanded: true })}>
@@ -277,5 +312,6 @@ export function CallUI() {
         <Controls />
       )}
     </div>
+    </>
   );
 }

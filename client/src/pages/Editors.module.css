@@ -403,3 +403,61 @@
   font-family: var(--mono);
   font-size: 12.5px;
 }
+
+/* ---------- онлайн-документы ---------- */
+.scopeOnline {
+  background: rgba(56, 189, 248, 0.12);
+  color: #38bdf8;
+}
+.scopeOnline svg {
+  animation: onlinePulse 2s ease-in-out infinite;
+}
+@keyframes onlinePulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+.status.saved {
+  color: var(--text-3);
+}
+.presence {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px 0 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border-2);
+  font-size: 12px;
+  color: var(--text-3);
+  transition: border-color 0.2s, color 0.2s;
+}
+.presenceOn {
+  color: var(--text);
+}
+.docTextWrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.docTextWrap .docText {
+  width: 100%;
+}
+.docLoading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 4px;
+  color: var(--text-3);
+  font-size: 13.5px;
+  pointer-events: none;
+}
+.placeholderBtns {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}

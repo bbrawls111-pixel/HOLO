@@ -116,3 +116,44 @@
   color: var(--text-3);
   font-size: 13px;
 }
+
+.headBtns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.tabDot {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #38bdf8;
+  color: #0b0b12;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 16px;
+}
+.text {
+  flex: 1;
+}
+.invite {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+  font-size: 10.5px;
+  font-weight: 700;
+  animation: invitePulse 2s ease-in-out infinite;
+}
+@keyframes invitePulse {
+  50% {
+    opacity: 0.55;
+  }
+}

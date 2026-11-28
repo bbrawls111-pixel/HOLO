@@ -109,7 +109,7 @@ const EXTRACT = `(() => {
   return out.join('\\n').replace(/\\n{3,}/g, '\\n\\n').trim() || clean(root.innerText);
 })()`;
 
-function registerMonoAi({ app, ipcMain, getWindow, send, prepareSession, trackContents, preload }) {
+function registerMonoAi({ app, ipcMain, getWindow, send, prepareSession, trackContents, preload, resetGoogle }) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const fail = (code, message) => {
     const e = new Error(message);
@@ -194,6 +194,7 @@ function registerMonoAi({ app, ipcMain, getWindow, send, prepareSession, trackCo
       return { connected: false, pending: true };
     }
     const w = (loginWin = makeWindow(true));
+    if (resetGoogle) await resetGoogle(ses()); // следы прошлых заблокированных попыток входа Google
     w.loadURL(HOME).catch(() => {});
     let done = false;
     w.on('closed', () => {
