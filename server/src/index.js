@@ -4,6 +4,7 @@ import { one, ready } from './db.js';
 import { createRouter, HttpError, sendJson } from './http.js';
 import { bearerToken, getUserByToken } from './auth.js';
 import { attachRealtime } from './realtime.js';
+import { handleClientMessage } from './collab.js';
 import { countOp } from './ops.js';
 import authRoutes from './routes/auth.js';
 import fileRoutes from './routes/files.js';
@@ -46,7 +47,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.requestTimeout = 0;
-attachRealtime(server);
+attachRealtime(server, { onMessage: handleClientMessage });
 
 // На Vercel сервер запускает платформа; локально слушаем порт сами.
 if (!config.onVercel) {

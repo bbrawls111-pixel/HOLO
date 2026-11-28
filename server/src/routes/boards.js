@@ -1,8 +1,12 @@
-import { one, q } from '../db.js';
+import { one, q, tx } from '../db.js';
 import { config } from '../config.js';
 import { HttpError, readJson, requireInt, requireString } from '../http.js';
-import { emit } from '../realtime.js';
+import { emit, emitEphemeral } from '../realtime.js';
 import { boardDto } from '../dto.js';
+import { compact, loadUpdates, requireOnlineDoc, saveUpdate } from '../collab.js';
+
+// Состояние большого онлайн-документа в base64 может быть больше обычного лимита JSON.
+const DOC_JSON_LIMIT = 8 * 1024 * 1024;
 
 /*
  * «Доски» — графики, деревья и документы. Данные — JSON.
@@ -57,6 +61,9 @@ export default function register(router) {
     const body = await readJson(req, config.maxJsonBytes);
     const id = requireInt(params.id, 'id');
     const cur = await visible(id, user.id);
+    // Текст онлайн-документа живёт в правках (doc_updates). Старый клиент, не знающий о них,
+    // перезаписал бы общий документ своим снимком.
+    if (cur.online && body.data !== undefined) throw new HttpError(409, 'Это онлайн-документ — обновите Holo, чтобы его редактировать');
     const baseVersion = Number(body.baseVersion);
     if (baseVersion && baseVersion !== cur.version) {
       throw new HttpError(409, 'Документ уже изменил другой участник — загружена свежая версия');
@@ -74,6 +81,68 @@ export default function register(router) {
     const board = boardDto(row);
     if (!board.private) await emit(makeShared ? 'board.created' : 'board.updated', { board }, user.id);
     return board;
+  });
+
+  // ---------------------------------------------------------------- онлайн-документы
+  // Сделать документ онлайн и пригласить напарника. state — начальное состояние Yjs
+  // (текущий текст), его готовит клиент. Повторный вызов — просто новое приглашение.
+  router.post('/api/boards/:id/online', async ({ req, params, user }) => {
+    const body = await readJson(req, DOC_JSON_LIMIT);
+    const id = requireInt(params.id, 'id');
+    const cur = await visible(id, user.id);
+    if (cur.kind !== 'doc') throw new HttpError(400, 'Онлайн можно сделать только документ');
+    const partner = await one('SELECT id FROM users WHERE id <> ? ORDER BY id LIMIT 1', user.id);
+    const state = typeof body.state === 'string' && body.state ? Buffer.from(body.state, 'base64') : null;
+    const now = Date.now();
+    const row = await tx(async (t) => {
+      const r = await t.one(
+        `UPDATE boards SET online = TRUE, owner_id = NULL, invite_to = ?, invited_by = ?, version = version + 1,
+         updated_by = ?, updated_at = ? WHERE id = ? RETURNING *`,
+        partner?.id ?? null, user.id, user.id, now, id,
+      );
+      const has = await t.one('SELECT 1 AS x FROM doc_updates WHERE board_id = ? LIMIT 1', id);
+      if (!has && state?.length) {
+        await t.q('INSERT INTO doc_updates (board_id, data, user_id, created_at) VALUES (?, ?, ?, ?)', id, state, user.id, now);
+      }
+      return r;
+    });
+    const board = boardDto(row);
+    // Для напарника личный документ появляется впервые — для него это «создан».
+    await emit(cur.owner_id === null ? 'board.updated' : 'board.created', { board }, user.id);
+    if (partner) await emit('doc.invite', { boardId: id, title: board.title, from: user.id, to: partner.id }, user.id);
+    return board;
+  });
+
+  // Приглашённый открыл документ — приглашение больше не висит.
+  router.post('/api/boards/:id/join', async ({ params, user }) => {
+    const id = requireInt(params.id, 'id');
+    const row = await one('UPDATE boards SET invite_to = NULL WHERE id = ? AND invite_to = ? RETURNING *', id, user.id);
+    if (row) await emitEphemeral('board.patch', { id, inviteTo: null });
+    return row ? boardDto(row) : boardDto(await visible(id, user.id));
+  });
+
+  router.get('/api/boards/:id/doc', async ({ params }) => {
+    const id = requireInt(params.id, 'id');
+    await requireOnlineDoc(id);
+    return loadUpdates(id);
+  });
+
+  // Запасной путь для правки, если WebSocket сейчас недоступен.
+  router.post('/api/boards/:id/doc/update', async ({ req, params, user }) => {
+    const body = await readJson(req, DOC_JSON_LIMIT);
+    const id = requireInt(params.id, 'id');
+    await requireOnlineDoc(id);
+    await saveUpdate(id, user.id, Buffer.from(String(body.u || ''), 'base64'), body.c);
+    return { ok: true };
+  });
+
+  router.post('/api/boards/:id/doc/compact', async ({ req, params, user }) => {
+    const body = await readJson(req, DOC_JSON_LIMIT);
+    const id = requireInt(params.id, 'id');
+    await requireOnlineDoc(id);
+    const upto = Number(body.upto);
+    if (!Number.isInteger(upto) || upto <= 0) throw new HttpError(400, 'Некорректное поле «upto»');
+    return compact(id, user.id, Buffer.from(String(body.state || ''), 'base64'), upto);
   });
 
   router.delete('/api/boards/:id', async ({ params, user }) => {

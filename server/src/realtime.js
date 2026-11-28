@@ -69,9 +69,10 @@ function releaseListenerIfIdle() {
   }, 30_000);
 }
 
-export function attachRealtime(server) {
-  // Сокет только для доставки событий от сервера: все действия — обычные HTTP-запросы.
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 });
+export function attachRealtime(server, { onMessage } = {}) {
+  // Сокет доставляет события от сервера. От клиента по нему идут только правки онлайн-документов
+  // и курсоры (onMessage) — остальные действия обычные HTTP-запросы.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 6 * 1024 * 1024 });
 
   server.on('upgrade', async (req, socket, head) => {
     try {
@@ -91,6 +92,7 @@ export function attachRealtime(server) {
           releaseListenerIfIdle();
         };
         ws.on('pong', () => (client.alive = true));
+        if (onMessage) ws.on('message', (raw, isBinary) => !isBinary && void onMessage(client, String(raw)));
         ws.on('close', drop);
         ws.on('error', drop);
         ws.send(JSON.stringify({ type: 'hello', lastSeq: await lastSeq() }));
