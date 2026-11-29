@@ -53,16 +53,41 @@ export async function storedSize(key) {
   }
 }
 
-/** Поток для чтения объекта (Node Readable) или null. */
-export async function openRead(key) {
+/** Пропустить первые n байт потока (если хранилище не поддержало Range). */
+function skipBytes(n) {
+  let left = n;
+  return new Transform({
+    transform(chunk, _enc, cb) {
+      if (left >= chunk.length) {
+        left -= chunk.length;
+        return cb();
+      }
+      const out = left ? chunk.subarray(left) : chunk;
+      left = 0;
+      cb(null, out);
+    },
+  });
+}
+
+/**
+ * Поток для чтения объекта (Node Readable) или null. start — с какого байта (докачка после обрыва:
+ * функция Vercel живёт не дольше 5 минут, и большой файл на медленном интернете в неё не укладывается).
+ */
+export async function openRead(key, start = 0) {
   if (storageMode() === 'local') {
     const p = localPath(key);
-    return fs.existsSync(p) ? fs.createReadStream(p) : null;
+    return fs.existsSync(p) ? fs.createReadStream(p, start ? { start } : undefined) : null;
   }
   const { get } = await import('@vercel/blob');
-  const result = await get(key, { access: 'private', token: config.blobToken });
+  const result = await get(key, {
+    access: 'private',
+    token: config.blobToken,
+    headers: start ? { Range: `bytes=${start}-` } : undefined,
+  });
   if (!result || result.statusCode !== 200 || !result.stream) return null;
-  return Readable.fromWeb(result.stream);
+  const stream = Readable.fromWeb(result.stream);
+  if (start && !/^bytes \d+-/.test(result.headers.get('content-range') || '')) return stream.pipe(skipBytes(start));
+  return stream;
 }
 
 /** Удалить объект из хранилища навсегда. */

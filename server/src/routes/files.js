@@ -122,16 +122,27 @@ export default function register(router) {
     return { file };
   });
 
-  router.get('/api/files/:id/content', async ({ params, query, res }) => {
+  // Поддерживает Range: bytes=N- — клиент докачивает файл с места обрыва. Без этого большой файл
+  // (установщик ~100 МБ) на медленном интернете обрывался по лимиту функции Vercel и сохранялся битым.
+  router.get('/api/files/:id/content', async ({ req, params, query, res }) => {
     const file = await getFile(requireInt(params.id, 'id'));
     const version = query.get('version') ? requireInt(query.get('version'), 'version') : file.version;
     const ver = await one('SELECT * FROM file_versions WHERE file_id = ? AND version = ?', file.id, version);
     if (!ver) throw new HttpError(404, 'Версия не найдена');
-    const stream = await openRead(ver.storage_key);
+    const size = Number(ver.size);
+    const range = /^bytes=(\d+)-\d*$/.exec(String(req.headers.range || '').trim());
+    const start = range ? Number(range[1]) : 0;
+    if (start && start >= size) {
+      res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+      return res.end();
+    }
+    const stream = await openRead(ver.storage_key, start);
     if (!stream) throw new HttpError(410, 'Данные файла потеряны');
-    res.writeHead(200, {
+    res.writeHead(start ? 206 : 200, {
       'Content-Type': file.mime,
-      'Content-Length': ver.size,
+      'Content-Length': size - start,
+      'Accept-Ranges': 'bytes',
+      ...(start ? { 'Content-Range': `bytes ${start}-${size - 1}/${size}` } : {}),
       'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
       'Cache-Control': 'private, max-age=31536000, immutable',
     });

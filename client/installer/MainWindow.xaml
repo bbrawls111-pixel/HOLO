@@ -1,0 +1,352 @@
+<Window x:Class="HoloSetup.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Установка Holo"
+        Width="860" Height="590"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        FontFamily="{StaticResource TextFont}"
+        TextOptions.TextFormattingMode="Ideal">
+  <Grid Margin="24">
+    <!-- тень окна -->
+    <Border CornerRadius="22" Background="#07070C">
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="38" ShadowDepth="12" Direction="270" Opacity="0.6" Color="#000000" />
+      </Border.Effect>
+    </Border>
+
+    <Grid x:Name="Frame" MouseLeftButtonDown="Frame_MouseDown">
+      <!-- ============================================================ фон -->
+      <Rectangle>
+        <Rectangle.Fill>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#141127" Offset="0" />
+            <GradientStop Color="#0A0913" Offset="0.55" />
+            <GradientStop Color="#07070C" Offset="1" />
+          </LinearGradientBrush>
+        </Rectangle.Fill>
+      </Rectangle>
+      <Canvas IsHitTestVisible="False" ClipToBounds="True">
+        <Ellipse Width="640" Height="640" Canvas.Left="-250" Canvas.Top="-290">
+          <Ellipse.Fill>
+            <RadialGradientBrush>
+              <GradientStop Color="#737C5CFF" Offset="0" />
+              <GradientStop Color="#267C5CFF" Offset="0.45" />
+              <GradientStop Color="#007C5CFF" Offset="1" />
+            </RadialGradientBrush>
+          </Ellipse.Fill>
+          <Ellipse.RenderTransform>
+            <TranslateTransform x:Name="GlowAMove" />
+          </Ellipse.RenderTransform>
+        </Ellipse>
+        <Ellipse Width="560" Height="560" Canvas.Left="430" Canvas.Top="170">
+          <Ellipse.Fill>
+            <RadialGradientBrush>
+              <GradientStop Color="#3338BDF8" Offset="0" />
+              <GradientStop Color="#0F38BDF8" Offset="0.5" />
+              <GradientStop Color="#0038BDF8" Offset="1" />
+            </RadialGradientBrush>
+          </Ellipse.Fill>
+          <Ellipse.RenderTransform>
+            <TranslateTransform x:Name="GlowBMove" />
+          </Ellipse.RenderTransform>
+        </Ellipse>
+      </Canvas>
+      <!-- сетка из точек, тает книзу -->
+      <Rectangle IsHitTestVisible="False">
+        <Rectangle.Fill>
+          <DrawingBrush TileMode="Tile" Viewport="0,0,22,22" ViewportUnits="Absolute" Viewbox="0,0,22,22" ViewboxUnits="Absolute">
+            <DrawingBrush.Drawing>
+              <DrawingGroup>
+                <GeometryDrawing Brush="#00000000">
+                  <GeometryDrawing.Geometry>
+                    <RectangleGeometry Rect="0,0,22,22" />
+                  </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="#14FFFFFF">
+                  <GeometryDrawing.Geometry>
+                    <EllipseGeometry Center="11,11" RadiusX="1" RadiusY="1" />
+                  </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+              </DrawingGroup>
+            </DrawingBrush.Drawing>
+          </DrawingBrush>
+        </Rectangle.Fill>
+        <Rectangle.OpacityMask>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="0.6,1">
+            <GradientStop Color="#FF000000" Offset="0" />
+            <GradientStop Color="#00000000" Offset="0.85" />
+          </LinearGradientBrush>
+        </Rectangle.OpacityMask>
+      </Rectangle>
+      <Border CornerRadius="22" BorderThickness="1" IsHitTestVisible="False">
+        <Border.BorderBrush>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#33FFFFFF" Offset="0" />
+            <GradientStop Color="#0FFFFFFF" Offset="0.5" />
+            <GradientStop Color="#1FFFFFFF" Offset="1" />
+          </LinearGradientBrush>
+        </Border.BorderBrush>
+      </Border>
+
+      <!-- ============================================================ шапка -->
+      <Grid Height="48" VerticalAlignment="Top" Margin="22,0,10,0">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Image Source="logo.png" Width="18" Height="18" RenderOptions.BitmapScalingMode="HighQuality" />
+          <TextBlock x:Name="CaptionText" Text="Установка Holo" Margin="9,0,0,0" Foreground="{StaticResource Text3Brush}" FontSize="12.5" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+          <Button x:Name="MinBtn" Style="{StaticResource WinButton}" Click="Min_Click" ToolTip="Свернуть">
+            <Path Data="M0,0.5 L10,0.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" />
+          </Button>
+          <Button x:Name="CloseBtn" Style="{StaticResource WinButton}" Tag="{StaticResource CloseHoverBrush}" Click="Close_Click" ToolTip="Закрыть" Margin="2,0,0,0">
+            <Path Data="M0,0 L10,10 M10,0 L0,10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" />
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <!-- ============================================================ содержимое -->
+      <Grid Margin="0,48,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="404" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- герой: парящий куб, орбита, название -->
+        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="46,0,18,24">
+          <Grid Width="196" Height="196" HorizontalAlignment="Left" Margin="-28,0,0,2">
+            <Grid.LayoutTransform>
+              <ScaleTransform ScaleX="0.92" ScaleY="0.92" />
+            </Grid.LayoutTransform>
+            <Ellipse x:Name="Halo" Width="168" Height="168" Opacity="0.75">
+              <Ellipse.Fill>
+                <RadialGradientBrush>
+                  <GradientStop Color="#997C5CFF" Offset="0" />
+                  <GradientStop Color="#337C5CFF" Offset="0.5" />
+                  <GradientStop Color="#007C5CFF" Offset="1" />
+                </RadialGradientBrush>
+              </Ellipse.Fill>
+            </Ellipse>
+            <Canvas Width="196" Height="196" RenderTransformOrigin="0.5,0.5">
+              <Canvas.RenderTransform>
+                <RotateTransform x:Name="OrbitRotate" />
+              </Canvas.RenderTransform>
+              <Ellipse Width="190" Height="190" Canvas.Left="3" Canvas.Top="3" StrokeThickness="1.2" StrokeDashArray="1 4">
+                <Ellipse.Stroke>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#99B9A8FF" Offset="0" />
+                    <GradientStop Color="#145CC8FF" Offset="1" />
+                  </LinearGradientBrush>
+                </Ellipse.Stroke>
+              </Ellipse>
+              <Ellipse Width="9" Height="9" Canvas.Left="93.5" Canvas.Top="-1.5" Fill="#D9CFFF">
+                <Ellipse.Effect>
+                  <DropShadowEffect Color="#A18BFF" BlurRadius="14" ShadowDepth="0" Opacity="1" />
+                </Ellipse.Effect>
+              </Ellipse>
+              <Ellipse Width="6" Height="6" Canvas.Left="188" Canvas.Top="128" Fill="#8FE0FF">
+                <Ellipse.Effect>
+                  <DropShadowEffect Color="#5CC8FF" BlurRadius="10" ShadowDepth="0" Opacity="1" />
+                </Ellipse.Effect>
+              </Ellipse>
+            </Canvas>
+            <Image Source="logo.png" Width="118" Height="118" RenderOptions.BitmapScalingMode="HighQuality">
+              <Image.RenderTransform>
+                <TranslateTransform x:Name="LogoFloat" />
+              </Image.RenderTransform>
+              <Image.Effect>
+                <DropShadowEffect Color="#6A48F0" BlurRadius="34" ShadowDepth="0" Opacity="0.75" />
+              </Image.Effect>
+            </Image>
+          </Grid>
+          <TextBlock Text="Holo" FontFamily="{StaticResource DisplayFont}" FontSize="46" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" />
+          <TextBlock Text="Рабочее пространство для двоих, которые делают игру" TextWrapping="Wrap" MaxWidth="300" HorizontalAlignment="Left"
+                     Foreground="{StaticResource Text2Brush}" FontSize="14.5" LineStackingStrategy="BlockLineHeight" LineHeight="21" Margin="0,2,0,14" />
+          <Border x:Name="VersionChip" HorizontalAlignment="Left" CornerRadius="999" Padding="11,4" BorderThickness="1" Background="#1F7C5CFF" BorderBrush="#4D9B82FF">
+            <TextBlock x:Name="VersionText" Text="Версия" Foreground="{StaticResource AccentTextBrush}" FontSize="12" FontWeight="SemiBold" />
+          </Border>
+          <StackPanel x:Name="Features" Margin="0,22,0,0" />
+        </StackPanel>
+
+        <!-- карточка со страницами -->
+        <Border Grid.Column="1" Margin="0,6,34,36" CornerRadius="20" BorderThickness="1" Padding="30,28,30,24">
+          <Border.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+              <GradientStop Color="#12FFFFFF" Offset="0" />
+              <GradientStop Color="#08FFFFFF" Offset="1" />
+            </LinearGradientBrush>
+          </Border.Background>
+          <Border.BorderBrush>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+              <GradientStop Color="#2EFFFFFF" Offset="0" />
+              <GradientStop Color="#0FFFFFFF" Offset="1" />
+            </LinearGradientBrush>
+          </Border.BorderBrush>
+          <Grid x:Name="Pages">
+
+            <!-- ======================== приветствие и параметры -->
+            <Grid x:Name="PageWelcome">
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+              <TextBlock x:Name="WelcomeEyebrow" Text="УСТАНОВКА" Style="{StaticResource Eyebrow}" />
+              <TextBlock x:Name="WelcomeTitle" Grid.Row="1" Text="Всё готово к установке" Style="{StaticResource Title}" />
+              <TextBlock x:Name="WelcomeSub" Grid.Row="2" Style="{StaticResource Sub}"
+                         Text="Holo встанет в папку программ. Вход, настройки и файлы проекта сохранятся." />
+              <StackPanel Grid.Row="3" Margin="0,20,0,0">
+                <TextBlock Text="Папка установки" Style="{StaticResource Label}" />
+                <Border CornerRadius="12" Background="#12FFFFFF" BorderBrush="#20FFFFFF" BorderThickness="1" Height="42" Margin="0,7,0,18" Padding="12,0,6,0">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Path Data="M1,3.5 C1,2.7 1.7,2 2.5,2 L6,2 L7.6,3.8 L13.5,3.8 C14.3,3.8 15,4.5 15,5.3 L15,11.5 C15,12.3 14.3,13 13.5,13 L2.5,13 C1.7,13 1,12.3 1,11.5 Z"
+                          Stroke="#9A85FF" StrokeThickness="1.3" Fill="#1F7C5CFF" VerticalAlignment="Center" />
+                    <TextBlock x:Name="DirText" Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center" FontSize="12.5"
+                               Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis" />
+                    <Button Grid.Column="2" x:Name="ChangeDirBtn" Style="{StaticResource GhostButton}" Content="Изменить" Click="ChangeDir_Click" />
+                  </Grid>
+                </Border>
+                <CheckBox x:Name="DesktopBox" Style="{StaticResource Switch}" Content="Ярлык на рабочем столе" IsChecked="True" Margin="0,0,0,13" />
+                <CheckBox x:Name="LaunchBox" Style="{StaticResource Switch}" Content="Запустить Holo после установки" IsChecked="True" />
+              </StackPanel>
+              <Button x:Name="InstallBtn" Grid.Row="4" Style="{StaticResource PrimaryButton}" Click="Install_Click" IsDefault="True">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock x:Name="InstallBtnText" Text="Установить" VerticalAlignment="Center" />
+                  <Path Data="M0,5 L12,5 M8,1 L12,5 L8,9" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                        StrokeLineJoin="Round" Margin="10,1,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <TextBlock x:Name="SizeNote" Grid.Row="5" Style="{StaticResource Note}" HorizontalAlignment="Center" Margin="0,12,0,0" />
+            </Grid>
+
+            <!-- ======================== установка -->
+            <Grid x:Name="PageProgress" Visibility="Collapsed">
+              <StackPanel>
+                <TextBlock x:Name="ProgressEyebrow" Text="УСТАНОВКА" Style="{StaticResource Eyebrow}" />
+                <TextBlock x:Name="ProgressTitle" Text="Устанавливаем Holo" Style="{StaticResource Title}" />
+                <TextBlock x:Name="PercentText" Text="0%" FontFamily="{StaticResource DisplayFont}" FontSize="64" FontWeight="SemiBold"
+                           Foreground="{StaticResource PercentGradient}" Margin="0,16,0,0" />
+                <Grid x:Name="BarTrack" Height="10" Margin="0,8,0,0">
+                  <Border CornerRadius="5" Background="#16FFFFFF" />
+                  <Grid x:Name="BarFill" HorizontalAlignment="Left" Width="0">
+                    <Grid.Effect>
+                      <DropShadowEffect Color="#7C5CFF" BlurRadius="16" ShadowDepth="0" Opacity="0.8" />
+                    </Grid.Effect>
+                    <Border CornerRadius="5" Background="{StaticResource AccentGradientH}" />
+                    <Grid ClipToBounds="True">
+                      <Rectangle Width="90" HorizontalAlignment="Left">
+                        <Rectangle.Fill>
+                          <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#00FFFFFF" Offset="0" />
+                            <GradientStop Color="#70FFFFFF" Offset="0.5" />
+                            <GradientStop Color="#00FFFFFF" Offset="1" />
+                          </LinearGradientBrush>
+                        </Rectangle.Fill>
+                        <Rectangle.RenderTransform>
+                          <TranslateTransform x:Name="ShineMove" X="-90" />
+                        </Rectangle.RenderTransform>
+                      </Rectangle>
+                    </Grid>
+                  </Grid>
+                </Grid>
+                <TextBlock x:Name="StatusText" Text="Готовимся…" Margin="0,14,0,0" FontSize="13.5" Foreground="{StaticResource Text2Brush}" TextTrimming="CharacterEllipsis" />
+                <StackPanel x:Name="Steps" Margin="0,24,0,0" />
+              </StackPanel>
+            </Grid>
+
+            <!-- ======================== готово -->
+            <Grid x:Name="PageDone" Visibility="Collapsed">
+              <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+              <StackPanel VerticalAlignment="Center">
+                <Grid Width="86" Height="86" HorizontalAlignment="Left">
+                  <Ellipse Margin="-16" Opacity="0.55">
+                    <Ellipse.Fill>
+                      <RadialGradientBrush>
+                        <GradientStop Color="#8045E3A0" Offset="0" />
+                        <GradientStop Color="#0045E3A0" Offset="1" />
+                      </RadialGradientBrush>
+                    </Ellipse.Fill>
+                  </Ellipse>
+                  <Ellipse Fill="{StaticResource SuccessGradient}" />
+                  <Path x:Name="DoneCheck" Data="M26,44 L38,56 L61,31" Stroke="White" StrokeThickness="5.5"
+                        StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeDashArray="9 9" StrokeDashOffset="0" />
+                </Grid>
+                <TextBlock x:Name="DoneTitle" Text="Holo установлен" Style="{StaticResource Title}" Margin="0,24,0,0" />
+                <TextBlock x:Name="DoneSub" Style="{StaticResource Sub}" Text="Ярлык — на рабочем столе и в меню «Пуск»." />
+              </StackPanel>
+              <StackPanel Grid.Row="1">
+                <Button x:Name="LaunchBtn" Style="{StaticResource PrimaryButton}" Click="Launch_Click">
+                  <TextBlock x:Name="LaunchBtnText" Text="Запустить Holo" />
+                </Button>
+                <Button x:Name="DoneCloseBtn" Style="{StaticResource LinkButton}" Content="Закрыть" Click="Close_Click" HorizontalAlignment="Center" Margin="0,8,0,0" />
+              </StackPanel>
+            </Grid>
+
+            <!-- ======================== сообщение: ошибка / Holo открыт / установщик повреждён -->
+            <Grid x:Name="PageMessage" Visibility="Collapsed">
+              <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+              <StackPanel VerticalAlignment="Center">
+                <Grid Width="70" Height="70" HorizontalAlignment="Left">
+                  <Ellipse x:Name="MsgGlow" Margin="-14" Opacity="0.5" />
+                  <Ellipse x:Name="MsgIcon" Fill="{StaticResource DangerGradient}" />
+                  <TextBlock x:Name="MsgGlyph" Text="!" FontFamily="{StaticResource DisplayFont}" FontSize="34" FontWeight="Bold" Foreground="White"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,3" />
+                </Grid>
+                <TextBlock x:Name="MsgTitle" Style="{StaticResource Title}" Margin="0,22,0,0" />
+                <TextBlock x:Name="MsgText" Style="{StaticResource Sub}" />
+                <TextBlock x:Name="MsgDetail" Style="{StaticResource Note}" Margin="0,12,0,0" />
+              </StackPanel>
+              <StackPanel Grid.Row="1">
+                <Button x:Name="MsgPrimary" Style="{StaticResource PrimaryButton}" Click="MsgPrimary_Click">
+                  <TextBlock x:Name="MsgPrimaryText" Text="Повторить" />
+                </Button>
+                <Button x:Name="MsgSecondary" Style="{StaticResource LinkButton}" Content="Закрыть" Click="MsgSecondary_Click" HorizontalAlignment="Center" Margin="0,8,0,0" />
+              </StackPanel>
+            </Grid>
+
+            <!-- ======================== удаление -->
+            <Grid x:Name="PageUninstall" Visibility="Collapsed">
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+              <TextBlock Text="УДАЛЕНИЕ" Style="{StaticResource Eyebrow}" Foreground="#FF8A8A" />
+              <TextBlock Grid.Row="1" Text="Удалить Holo?" Style="{StaticResource Title}" />
+              <TextBlock Grid.Row="2" Style="{StaticResource Sub}"
+                         Text="Приложение будет удалено с этого компьютера. Документы, чат и библиотека хранятся на сервере — с ними ничего не случится." />
+              <StackPanel Grid.Row="3" Margin="0,22,0,0">
+                <CheckBox x:Name="RemoveDataBox" Style="{StaticResource Switch}" IsChecked="False">
+                  <TextBlock TextWrapping="Wrap" Text="Удалить и данные на этом компьютере: вход, кэш и настройки" />
+                </CheckBox>
+              </StackPanel>
+              <StackPanel Grid.Row="4">
+                <Button x:Name="UninstallBtn" Style="{StaticResource DangerButton}" Click="Uninstall_Click">
+                  <TextBlock Text="Удалить Holo" />
+                </Button>
+                <Button Style="{StaticResource LinkButton}" Content="Отмена" Click="Close_Click" HorizontalAlignment="Center" Margin="0,8,0,0" />
+              </StackPanel>
+            </Grid>
+          </Grid>
+        </Border>
+      </Grid>
+    </Grid>
+  </Grid>
+</Window>

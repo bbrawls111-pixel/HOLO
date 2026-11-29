@@ -427,16 +427,12 @@ function registerIpc() {
       defaultPath: path.join(app.getPath('downloads'), String(name).replace(/[\\/]/g, '_')),
     });
     if (canceled || !filePath) return { ok: false, canceled: true };
-    try {
-      const q = version ? `?version=${Number(version)}` : '';
-      const res = await rawRequest('GET', `/api/files/${Number(fileId)}/content${q}`, { timeout: 60 * 60 * 1000 });
-      if (!res.ok) return await readResult(res);
-      await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(filePath));
-      shell.showItemInFolder(filePath);
-      return { ok: true, path: filePath };
-    } catch (err) {
-      return { ok: false, error: networkError(err) };
-    }
+    // С докачкой и проверкой размера: раньше обрыв на середине (лимит функции Vercel) молча
+    // оставлял обрезанный файл — так получался «битый» установщик.
+    const q = version ? `?version=${Number(version)}` : '';
+    const r = await fileCache.downloadToFile(`/api/files/${Number(fileId)}/content${q}`, filePath);
+    if (r.ok) shell.showItemInFolder(filePath);
+    return r;
   });
 
   ipcMain.handle('holo:openExternal', (_e, { url }) => {

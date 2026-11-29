@@ -1,7 +1,7 @@
 {
   "name": "holo",
   "productName": "Holo",
-  "version": "5.0.7",
+  "version": "5.0.8",
   "private": true,
   "description": "Holo — приватное рабочее пространство для разработки игры",
   "author": "Holo",
@@ -12,7 +12,8 @@
     "start": "electron .",
     "typecheck": "tsc --noEmit",
     "icon": "electron build/make-icon.cjs",
-    "dist": "npm run build && electron-builder --win nsis --x64"
+    "dist": "npm run build && electron-builder --win dir --x64 && powershell -NoProfile -ExecutionPolicy Bypass -File build/make-setup.ps1",
+    "dist:nsis": "npm run build && electron-builder --win nsis --x64"
   },
   "build": {
     "appId": "app.holo.workspace",
@@ -29,6 +30,10 @@
       "package.json"
     ],
     "asar": true,
+    "electronLanguages": [
+      "ru",
+      "en-US"
+    ],
     "win": {
       "target": "nsis",
       "icon": "build/icon.png",
